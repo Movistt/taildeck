@@ -15,9 +15,9 @@ Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen
 
 ## Neue Version veröffentlichen
 
-1. Nummer in `VERSION` erhöhen und committen
-2. Tag setzen und pushen: `git tag v1.3.0 && git push origin v1.3.0`
+1. Nummer in `VERSION` erhöhen und auf `main` pushen
+2. Unter **Releases** einen neuen Release mit demselben Tag veröffentlichen, zum Beispiel `v1.3.0`
 
-GitHub testet, baut und veröffentlicht dann alles. Nötig sind die Secrets `ANDROID_KEYSTORE` (Datei `release.jks` als Base64) und `ANDROID_KEYSTORE_PASSWORD`. Ohne denselben Schlüssel lehnt Android Updates ab.
+GitHub testet und baut dann beide Apps und hängt sie an den Release. Nötig sind die Secrets `ANDROID_KEYSTORE` (Datei `release.jks` als Base64) und `ANDROID_KEYSTORE_PASSWORD`. Ohne denselben Schlüssel lehnt Android Updates ab.
 
 Schriften: Chivo und Geist, beide unter der SIL Open Font License.

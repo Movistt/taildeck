@@ -1,7 +1,7 @@
 name: Bauen
 
-# Jeder Push wird getestet. Ein Tag wie v1.3.0 veröffentlicht zusätzlich einen Release,
-# aus dem sich beide Apps selbst aktualisieren.
+# Jeder Push wird getestet. Ein Release mit einem Tag wie v1.3.0 bekommt zusätzlich die fertigen Apps
+# angehängt, daraus aktualisieren sich beide selbst.
 on:
   push:
     branches: [main]
@@ -91,4 +91,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
-      - run: ls -R out && rm -f out/*.png && gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "TailDeck ${GITHUB_REF_NAME#v}" --generate-notes
+      - name: Dateien an den Release hängen
+        run: |
+          ls -R out
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "TailDeck ${GITHUB_REF_NAME#v}" --generate-notes
+          # Die latest-Dateien kommen zuletzt: Erst sie melden den PC-Apps die neue Version.
+          find out -type f ! -name '*.png' ! -name 'latest*' -exec gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber {} +
+          gh release upload "$GITHUB_REF_NAME" out/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
