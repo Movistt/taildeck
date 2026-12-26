@@ -31,15 +31,19 @@ jobs:
         working-directory: android
         run: |
           test "v$(cat ../VERSION)" = "$GITHUB_REF_NAME" || { echo "::error::Tag und VERSION stimmen nicht überein"; exit 1; }
-          test -n "$KEYSTORE" || { echo "::error::Die Secrets ANDROID_KEYSTORE und ANDROID_KEYSTORE_PASSWORD fehlen"; exit 1; }
+          mkdir -p ../out
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::Die Secrets ANDROID_KEYSTORE und ANDROID_KEYSTORE_PASSWORD fehlen. Die APK muss von Hand zum Release."
+            exit 0
+          fi
           printf '%s' "$KEYSTORE" | base64 -d > release.jks
           printf 'file=release.jks\nalias=app\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
           gradle :app:assembleRelease --console=plain
           rm release.jks keystore.properties
-          mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk "../out/TailDeck-$(cat ../VERSION).apk"
+          cp app/build/outputs/apk/release/app-release.apk "../out/TailDeck-$(cat ../VERSION).apk"
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
-        with: { name: android, path: out/* }
+        with: { name: android, path: out/*, if-no-files-found: ignore }
 
   desktop:
     strategy:
