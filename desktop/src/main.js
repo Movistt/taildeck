@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeTheme, safeStorage, shell } = require('electron')
+const { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, nativeTheme, safeStorage, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('./tailscale')
@@ -192,6 +192,7 @@ app.on('before-quit', () => { quitting = true; save() })
 app.on('window-all-closed', () => app.quit())
 app.whenReady().then(() => {
   nativeTheme.themeSource = cfg.theme
+  session.defaultSession.setSpellCheckerEnabled(false) // lädt sonst Wörterbücher von Google
   Menu.setApplicationMenu(process.platform === 'darwin' ? undefined : null)
   win = new BrowserWindow({
     width: 1240, height: 820, minWidth: 900, minHeight: 600, show: false, title: 'TailDeck',
