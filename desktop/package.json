@@ -65,7 +65,13 @@
       "icon": "build/icon.png"
     },
     "publish": {
-      "provider": "github"
+      "provider": "github",
+      "owner": "Movistt",
+      "repo": "taildeck"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Movistt/taildeck.git"
   }
 }

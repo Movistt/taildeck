@@ -58,6 +58,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = 2
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
     systemProperty("roborazzi.test.record", "true") }
 
 dependencies {
