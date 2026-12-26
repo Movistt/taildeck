@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TailDeck</string>
+    <string name="widget_toggle">Tailscale ein/aus</string>
+    <string name="widget_toggle_desc">Verbindet oder trennt Tailscale mit einem Tippen</string>
+    <string name="widget_devices">Geräte</string>
+    <string name="widget_devices_desc">Geräte mit IP und Status, Tippen kopiert die IP</string>
+</resources>

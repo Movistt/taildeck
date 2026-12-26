@@ -1,0 +1,139 @@
+package app.meintailnet
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import java.time.Duration
+import kotlinx.coroutines.delay
+
+/** Wartet nach dem Umschalten, bis Tailscale so weit ist, und führt die Widgets nach. */
+class SettleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.app
+        val target = inputData.getBoolean("on", false)
+        for (i in 0 until 25) {
+            app.vpn.value = Vpn.read(app)
+            if (app.vpn.value.on == target) break
+            delay(800)
+        }
+        app.pending.value = null
+        app.updateWidgets()
+        return Result.success()
+    }
+
+    companion object {
+        fun start(ctx: Context, on: Boolean) {
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "settle", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<SettleWorker>().setInputData(workDataOf("on" to on))
+                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).build(),
+            )
+        }
+    }
+}
+
+/** Alle 15 Minuten: Geräte laden, überwachte Geräte und Schlüsselablauf prüfen. */
+class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    private val app = applicationContext.app
+
+    override suspend fun doWork(): Result {
+        if (!app.repo.hasToken.value) return Result.success()
+        app.vpn.value = Vpn.read(app)
+        checkExpiry()
+        checkUpdate()
+        try {
+            var devices = app.repo.refreshDevices()
+            val suspects = offlineWatched(devices) - app.store.offlineNotified
+            if (suspects.isNotEmpty()) {
+                // Kurze Unterbrüche, z. B. ein Neustart, nicht melden.
+                delay(60_000)
+                devices = app.repo.refreshDevices()
+            }
+            checkOffline(devices)
+        } catch (e: ApiException) {
+            if (e.code == 401 && app.store.expiryNotified > -1) {
+                app.store.expiryNotified = -1
+                notify(app, "key", 1, "Zugangsschlüssel abgelaufen", "Erstelle einen neuen und füge ihn in den Einstellungen ein.")
+            }
+        } catch (e: java.io.IOException) {
+            // Kein Netz: beim nächsten Durchlauf erneut.
+        }
+        app.updateWidgets()
+        return Result.success()
+    }
+
+    private fun offlineWatched(devices: List<Device>) =
+        devices.filter { it.key in app.store.watched && !it.isOnline() }.map { it.key }.toSet()
+
+    private fun checkOffline(devices: List<Device>) {
+        val offline = offlineWatched(devices)
+        val before = app.store.offlineNotified
+        val nm = app.getSystemService(NotificationManager::class.java)
+        for (d in devices) {
+            val id = d.key.hashCode()
+            if (d.key in offline && d.key !in before) {
+                notify(app, "offline", id, "${d.shortName} ist offline", "Letzter Kontakt ${agoLabel(d.lastSeen)}")
+            } else if (d.key in before && d.key !in offline) {
+                nm.cancel("offline", id)
+            }
+        }
+        app.store.offlineNotified = offline
+    }
+
+    private suspend fun checkUpdate() {
+        app.updater.check(everyHours = 24)
+        val u = app.updater.available.value ?: return
+        if (app.store.updateNotified == u.version) return
+        app.store.updateNotified = u.version
+        notify(app, "update", 1, "TailDeck ${u.version} ist da", "Öffne die App, um das Update zu installieren.")
+    }
+
+    private fun checkExpiry() {
+        val left = daysLeft(app.store.tokenExpires) ?: return
+        val stage = when { left < 1 -> 1; left < 7 -> 7; else -> return }
+        if (stage >= app.store.expiryNotified) return
+        app.store.expiryNotified = stage
+        val text = if (left < 1) "in weniger als einem Tag" else if (left == 1L) "in 1 Tag" else "in $left Tagen"
+        notify(app, "key", 1, "Zugangsschlüssel läuft ab", "Er läuft $text ab. Erstelle rechtzeitig einen neuen.")
+    }
+
+    companion object {
+        fun schedule(ctx: Context) {
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(
+                "sync", ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<SyncWorker>(Duration.ofMinutes(15))
+                    .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED)).build(),
+            )
+        }
+
+        fun cancel(ctx: Context) { WorkManager.getInstance(ctx).cancelUniqueWork("sync") }
+    }
+}
+
+private fun notify(ctx: Context, channel: String, id: Int, title: String, text: String) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) return
+    val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    ctx.getSystemService(NotificationManager::class.java).notify(
+        channel, id,
+        Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_power)
+            .setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build(),
+    )
+}

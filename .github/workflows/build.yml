@@ -1,0 +1,89 @@
+name: Bauen
+
+# Jeder Push wird getestet. Ein Tag wie v1.3.0 veröffentlicht zusätzlich einen Release,
+# aus dem sich beide Apps selbst aktualisieren.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - name: Testen
+        working-directory: android
+        run: gradle :app:testDebugUnitTest --console=plain
+      - name: Signierte APK bauen
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: android
+        run: |
+          test "v$(cat ../VERSION)" = "$GITHUB_REF_NAME" || { echo "::error::Tag und VERSION stimmen nicht überein"; exit 1; }
+          test -n "$KEYSTORE" || { echo "::error::Die Secrets ANDROID_KEYSTORE und ANDROID_KEYSTORE_PASSWORD fehlen"; exit 1; }
+          printf '%s' "$KEYSTORE" | base64 -d > release.jks
+          printf 'file=release.jks\nalias=app\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
+          gradle :app:assembleRelease --console=plain
+          rm release.jks keystore.properties
+          mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk "../out/TailDeck-$(cat ../VERSION).apk"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with: { name: android, path: out/* }
+
+  desktop:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: --win }
+          - { os: ubuntu-latest, target: --linux }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { working-directory: desktop, shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json }
+      - run: npm ci
+      - run: npm version "$(cat ../VERSION)" --no-git-tag-version --allow-same-version
+      - run: npm test
+      - name: App unter Windows bedienen
+        if: runner.os == 'Windows'
+        run: |
+          npm install --no-save playwright-core@1.56.1
+          mkdir -p ../shots && SHOTS=../shots node test/app.e2e.js
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with: { name: windows-bilder, path: shots/* }
+      - run: npx electron-builder ${{ matrix.target }} --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.AppImage
+            desktop/dist/*.blockmap
+            desktop/dist/latest*.yml
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: ls -R out && rm -f out/*.png && gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "TailDeck ${GITHUB_REF_NAME#v}" --generate-notes

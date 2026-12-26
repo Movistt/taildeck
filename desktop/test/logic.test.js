@@ -1,0 +1,53 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { parseStatus } = require('../src/tailscale')
+const { merge } = require('../src/model')
+const { Traffic } = require('../src/traffic')
+const { keyId } = require('../src/api')
+const { status } = require('./fakes')
+
+test('Status von Tailscale wird gelesen', () => {
+  const s = parseStatus(JSON.stringify(status(true, 5)))
+  assert.equal(s.on, true)
+  assert.equal(s.self.ipv4, '100.101.10.2')
+  assert.equal(s.me.name, 'Alex Muster')
+  const nas = s.peers.find((p) => p.name === 'nas')
+  assert.deepEqual([nas.ipv4, nas.exitOption, nas.link], ['100.101.10.1', true, 'direkt'])
+  assert.equal(parseStatus(JSON.stringify({ BackendState: 'NeedsLogin' })).needsLogin, true)
+  assert.equal(parseStatus(JSON.stringify({ BackendState: 'Stopped', Peer: null })).on, false)
+})
+
+test('Geräte beider Quellen werden zusammengeführt', () => {
+  const now = Date.now()
+  const local = parseStatus(JSON.stringify(status(true, 5)))
+  const list = merge([
+    { nodeId: 'a', name: 'nas.x.ts.net.', addresses: ['100.101.10.1'], connectedToControl: true, enabledRoutes: ['0.0.0.0/0'] },
+    { nodeId: 'b', name: 'alt.x.ts.net', addresses: ['100.9.9.9'], lastSeen: new Date(now - 3600000).toISOString() },
+  ], local, now)
+  const nas = list.find((d) => d.key === 'a')
+  assert.ok(nas.rx > 0 && nas.online && nas.exitOption && nas.name === 'nas')
+  assert.equal(list.at(-1).online, false)
+  assert.equal(new Set(list.map((d) => d.ipv4)).size, list.length)
+  assert.ok(merge(null, local).some((d) => d.self))
+  assert.deepEqual(merge(null, null), [])
+})
+
+test('Verkehr: Raten, Neustart der Zähler und Pausen', () => {
+  const t = new Traffic(), t0 = Date.now() - 60000
+  t.add([{ key: 'n', rx: 1000, tx: 0 }], 1, t0)
+  t.add([{ key: 'n', rx: 5000, tx: 2000 }], 1, t0 + 4000)
+  assert.deepEqual([t.raw[0].rx, t.raw[0].tx], [1000, 500])
+  t.add([{ key: 'n', rx: 400, tx: 0 }], 1, t0 + 8000)
+  assert.equal(t.raw[1].rx, 100)
+  t.add(null, 0, t0 + 12000)
+  t.add([{ key: 'n', rx: 999999, tx: 0 }], 1, t0 + 16000)
+  assert.equal(t.raw.length, 2)
+  assert.equal(t.totals.n, 6400)
+  assert.ok(t.series('24h').length >= 1)
+})
+
+test('Schlüssel-ID', () => {
+  assert.equal(keyId('tskey-api-kABC-geheim'), 'kABC')
+  assert.equal(keyId('tskey-client-x-y'), null)
+})

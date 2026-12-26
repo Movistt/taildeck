@@ -1,0 +1,88 @@
+'use strict'
+// Startet die echte App gegen nachgestelltes Tailscale. Aufruf: xvfb-run node test/app.e2e.js
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { _electron } = (() => { try { return require('playwright') } catch { return require('playwright-core') } })()
+const { server } = require('./fakes')
+
+;(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taildeck-')), fake = path.join(dir, 'fake.json'), shots = process.env.SHOTS || dir
+  fs.writeFileSync(fake, JSON.stringify({ on: true, start: Date.now() }))
+  // Messwerte der letzten 24 Stunden, damit auch das lange Diagramm geprüft wird.
+  const minute = Math.floor(Date.now() / 60000) * 60000
+  const minutes = Array.from({ length: 1400 }, (_, i) => ({ t: minute - (1400 - i) * 60000, n: 1, online: 4 + (i % 300 > 150), rx: 2e6 + 1.6e6 * Math.sin(i / 90) + 4e5 * Math.sin(i / 7), tx: 9e5 + 6e5 * Math.sin(i / 120 + 1) })).filter((_, i) => i < 500 || i > 620)
+  fs.mkdirSync(path.join(dir, 'data')); fs.writeFileSync(path.join(dir, 'data', 'taildeck.json'), JSON.stringify({ minutes }))
+  const web = await server()
+  const app = await _electron.launch({
+    executablePath: require('electron'), args: [path.join(__dirname, '..'), ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])],
+    env: { ...process.env, TAILDECK_CLI: JSON.stringify([process.execPath, path.join(__dirname, 'fakes.js')]), TAILDECK_FAKE: fake, TAILDECK_API: web.url, TAILDECK_DATA: path.join(dir, 'data') },
+  })
+  const errors = []
+  try {
+    // Im Testcontainer fehlt ein Schlüsselbund, Linux erlaubt dafür ausdrücklich einen einfachen Ersatz.
+    await app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption?.(true))
+    const w = await app.firstWindow()
+    w.setDefaultTimeout(8000)
+    w.on('pageerror', (e) => errors.push(e.message)); w.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    const shot = (n) => w.screenshot({ path: path.join(shots, `pc-${n}.png`) })
+    const nav = (t) => w.locator('nav button', { hasText: t }).click()
+    await w.locator('h1', { hasText: 'Dashboard' }).waitFor()
+    await w.getByText('Dieser PC hat 100.101.10.2').waitFor()
+
+    // Falscher und richtiger Schlüssel
+    await nav('Einstellungen'); await w.getByText('Schlüssel hinterlegen').click()
+    await w.getByLabel('Schlüssel', { exact: true }).fill('tskey-api-kX-falsch'); await w.getByRole('button', { name: 'Speichern' }).click()
+    await w.getByText('ungültig oder abgelaufen').waitFor()
+    await w.getByLabel('Schlüssel', { exact: true }).fill('tskey-api-kTEST-geheim'); await w.getByRole('button', { name: 'Speichern' }).click()
+    await w.getByText('Der Zugangsschlüssel läuft in 5 Tagen ab.').waitFor()
+    assert.ok(!fs.readFileSync(path.join(dir, 'data', 'taildeck.json'), 'utf8').includes('geheim'))
+    await shot('einstellungen')
+
+    // Einladen als Admin, Link kopieren
+    await w.locator('#tools').getByText('Einladen').click(); await w.getByRole('radio', { name: /Admin/ }).click(); await shot('einladen')
+    await w.getByText('Link erstellen').click(); await w.locator('#modal').getByText('Link kopieren').click()
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), 'https://login.tailscale.com/uinv/neu456')
+    assert.deepEqual(web.calls.find((c) => c.method === 'POST').body, [{ role: 'admin' }])
+    assert.equal(await w.locator('nav .count').textContent(), '2')
+
+    // Personen
+    await nav('Personen'); await w.getByText('Sperre aufheben').click(); await w.getByText('Sperre aufgehoben').waitFor()
+    await shot('personen')
+
+    // Suche, Dienst anlegen, umbenennen
+    await w.keyboard.press('Control+k'); await w.keyboard.type('nas'); await w.keyboard.press('Enter')
+    await w.getByText('Dienst hinzufügen').click(); await w.getByLabel('Name', { exact: true }).fill('NAS-Oberfläche'); await w.getByLabel('Adresse mit Port').fill('javascript:alert(1)')
+    await w.getByRole('button', { name: 'Speichern' }).click(); await w.getByText('Die Adresse muss mit').waitFor()
+    await w.getByLabel('Adresse mit Port').fill('http://100.101.10.1:5000'); await w.getByRole('button', { name: 'Speichern' }).click()
+    await w.locator('nav').getByText('NAS-Oberfläche').waitFor(); await w.waitForTimeout(300); await shot('geraet')
+    await w.keyboard.press('Escape')
+
+    // Exit Node
+    await nav('Exit Node'); await w.getByRole('radio', { name: /nas/ }).click(); await w.getByText('Internet läuft über nas').waitFor()
+    assert.deepEqual(JSON.parse(fs.readFileSync(fake)).args, ['set', '--exit-node=100.101.10.1', '--exit-node-allow-lan-access=true'])
+    await w.getByRole('radio', { name: 'Aus' }).click(); await w.getByText('Exit Node ausgeschaltet').waitFor()
+
+    // Geräteliste und Dashboard
+    await nav('Geräte'); await w.getByRole('row', { name: /nas/ }).getByText('100.101.10.1').click()
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), '100.101.10.1'); await shot('geraete')
+    await nav('Dashboard'); await w.waitForTimeout(14000); await w.getByText('24 Std.').click(); await w.waitForTimeout(3500)
+    await shot('dashboard')
+    const plot = await w.locator('.plot').boundingBox(); await w.mouse.move(plot.x + plot.width * .7, plot.y + 100); await w.locator('.tip').waitFor(); await shot('zeiger')
+    await w.getByRole('button', { name: 'Hell anzeigen' }).click(); await w.mouse.move(5, 5); await w.waitForTimeout(300); await shot('hell')
+    await w.getByRole('button', { name: 'Dunkel anzeigen' }).click()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700)); await w.waitForTimeout(500); await shot('schmal')
+    assert.equal(await w.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+
+    // Trennen und verbinden
+    const power = w.locator('#tools').getByRole('switch')
+    await power.click(); await w.locator('#tools').getByText('Getrennt').waitFor(); assert.equal(JSON.parse(fs.readFileSync(fake)).on, false)
+    await power.click(); await w.locator('#tools').getByText('Verbunden').waitFor()
+    assert.deepEqual(errors, [])
+    console.log('App-Test bestanden')
+  } catch (e) {
+    const w = app.windows()[0]; await w?.screenshot({ path: path.join(shots, 'pc-fehler.png') }).catch(() => {})
+    console.error(e.message.split('\n').slice(0, 12).join('\n'), errors); process.exitCode = 1
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); web.close() }
+})()
