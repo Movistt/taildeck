@@ -26,6 +26,11 @@ class App : Application() {
     lateinit var repo: Repo
     lateinit var updater: Updater
     lateinit var nas: NasMonitor
+    lateinit var services: ServiceWatch
+    lateinit var home: MutableStateFlow<String?>
+
+    /** Wann die entsperrte App zuletzt verlassen wurde. null = seit dem Start nie entsperrt. */
+    var leftAt: Long? = null
 
     val vpn = MutableStateFlow(VpnState())
 
@@ -41,6 +46,8 @@ class App : Application() {
         repo = Repo(store)
         updater = Updater(this)
         nas = NasMonitor(this, store)
+        services = ServiceWatch(this)
+        home = MutableStateFlow(store.home)
         night = MutableStateFlow(store.night)
         widgets = MutableStateFlow(store.widgets)
         NightMode.apply(this, store.night)
@@ -51,7 +58,8 @@ class App : Application() {
                 NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel("nas", "NAS", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("device", "Geräte und Personen", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel("live", "Live-Widget", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+                NotificationChannel("away", "Unterwegs", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel("live", "Läuft im Hintergrund", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
                 NotificationChannel("key", "Zugangsschlüssel", NotificationManager.IMPORTANCE_DEFAULT),
             )
         )
@@ -93,9 +101,16 @@ class App : Application() {
         }
     }
 
+    fun setHome(name: String?) {
+        store.home = name
+        home.value = name
+        LiveService.sync(this)
+    }
+
     fun logout() {
         nas.forget()
         repo.logout()
+        home.value = null
         widgets.value = store.widgets
         WidgetImages.prune(this, emptySet(), 0)
         scope.launch { updateWidgets() }
@@ -116,7 +131,7 @@ val Context.app get() = applicationContext as App
 class ToggleActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val target = !(app.pending.value ?: Vpn.read(this).on)
+        val target = if (intent.hasExtra("on")) intent.getBooleanExtra("on", true) else !(app.pending.value ?: Vpn.read(this).on)
         if (!app.setVpn(this, target)) {
             Toast.makeText(this, "Die Tailscale-App ist nicht installiert", Toast.LENGTH_LONG).show()
         }

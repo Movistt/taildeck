@@ -112,6 +112,10 @@ data class UiState(
     val updateNote: String? = null,
     val nas: NasState = NasState(),
     val newWarn: Boolean = true,
+    val up: Map<String, Boolean> = emptyMap(),
+    val icons: Map<String, android.graphics.Bitmap> = emptyMap(),
+    val home: String? = null,
+    val lock: Boolean = false,
 )
 
 interface Actions {
@@ -139,6 +143,9 @@ interface Actions {
     fun powerNas(restart: Boolean) {}
     fun keepSignedIn(device: Device, on: Boolean) {}
     fun warnNew(on: Boolean) {}
+    suspend fun pollServices() { kotlinx.coroutines.awaitCancellation() }
+    fun autoVpn(on: Boolean) {}
+    fun lock(on: Boolean) {}
     fun rename(device: Device, name: String) {}
     fun authorize(device: Device) {}
     fun remove(device: Device) {}
@@ -344,6 +351,7 @@ private fun DevicesTab(s: UiState, a: Actions, onOpen: (Device) -> Unit) {
     val (waiting, rest) = s.devices.partition { !it.authorized }
     val (online, offline) = rest.partition { it.isOnline() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)) {
+        if (s.links.values.any { it.isNotEmpty() }) item("Dienste") { Services(s, a) }
         listOf("Wartet auf Freigabe" to waiting, "Online" to online, "Offline" to offline).forEach { (title, list) ->
             if (list.isNotEmpty()) item(title) {
                 Header(title)
@@ -701,6 +709,18 @@ private fun InviteReady(i: Invite, a: Actions) = AlertDialog(
 
 @Composable
 private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
+    var explain by rememberSaveable { mutableStateOf(false) }
+    if (explain) AlertDialog(
+        { explain = false }, title = { Text("Unterwegs automatisch einschalten") },
+        text = {
+            Text(
+                "Verbinde das Handy jetzt mit deinem WLAN zuhause. TailDeck merkt sich dessen Namen.\n\nDen Namen gibt Android nur mit der Standort-Berechtigung «Immer zulassen» heraus. " +
+                    "Deinen Standort liest TailDeck nicht. Solange die Funktion an ist, zeigt Android eine dauernde Benachrichtigung."
+            )
+        },
+        confirmButton = { TextButton({ explain = false; a.autoVpn(true) }) { Text("Weiter") } },
+        dismissButton = { TextButton({ explain = false }) { Text("Abbrechen") } },
+    )
     var token by remember { mutableStateOf("") }
     var edit by rememberSaveable { mutableStateOf(false) }
     val fmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault()) }
@@ -724,6 +744,10 @@ private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
                     ActionLine("Neuen Schlüssel eingeben") { edit = true }
                 }
                 SwitchLine("Neue Geräte melden", "Meldung, sobald ein Gerät oder eine Person dazukommt", s.newWarn, a::warnNew)
+                SwitchLine("App-Sperre", "TailDeck öffnet nur mit Fingerabdruck, Gesicht oder PIN", s.lock, a::lock)
+                SwitchLine(
+                    "Unterwegs automatisch einschalten", if (s.home != null) "Zuhause ist «${s.home}»" else "Schaltet Tailscale ein, sobald du dein WLAN zuhause verlässt", s.home != null,
+                ) { if (it) explain = true else a.autoVpn(false) }
                 ActionLine("Nach Updates suchen", onClick = a::checkUpdate)
                 Text(
                     s.updateNote ?: "Installiert ist Version ${s.version}",

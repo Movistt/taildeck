@@ -22,17 +22,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Hält das NAS-Widget live. Android lässt im Hintergrund sonst nur etwa alle 15 Minuten etwas laufen,
+ * Hält das NAS-Widget live und schaltet Tailscale unterwegs ein, siehe [watchHome]. Android lässt im Hintergrund sonst nur etwa alle 15 Minuten etwas laufen,
  * ein solcher Dienst braucht dafür eine dauernde Benachrichtigung. Bei ausgeschaltetem Bildschirm ruht er.
  */
 class LiveService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val screen = MutableStateFlow(true)
+    private var shown = ""
     private val onScreen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { screen.value = intent.action == Intent.ACTION_SCREEN_ON }
     }
@@ -50,11 +52,12 @@ class LiveService : Service() {
             // Nach einem Neustart durch das System nicht immer erlaubt. Beim nächsten Öffnen der App läuft er wieder.
             return stopSelf()
         }
+        scope.launch { app.home.collectLatest { if (it != null) watchHome(app, it, scope) } }
         scope.launch {
             while (true) {
                 screen.first { it }
                 if (!wanted(this@LiveService)) break
-                tick()
+                if (live(this@LiveService)) tick() else show()
                 delay(EVERY_MS)
             }
             stopSelf()
@@ -76,7 +79,7 @@ class LiveService : Service() {
             val last = app.nas.state.value.history.lastOrNull()?.time ?: 0
             if (System.currentTimeMillis() - last >= EVERY_MS - 1_000) app.nas.poll()
             app.nas.state.value.status?.takeIf { System.currentTimeMillis() - it.time < 2 * EVERY_MS }?.let { warnNas(app, it, live = true) }
-            getSystemService(NotificationManager::class.java).notify(ID, notification())
+            show()
             // Hängt das Zeichnen einmal, geht es mit der nächsten Messung weiter.
             withTimeoutOrNull(EVERY_MS) { NasWidget().updateAll(this@LiveService) }
         } catch (e: CancellationException) {
@@ -86,7 +89,16 @@ class LiveService : Service() {
         }
     }
 
+    private fun show() = notification().let { n ->
+        val text = "${n.extras.getCharSequence(Notification.EXTRA_TITLE)}${n.extras.getCharSequence(Notification.EXTRA_TEXT)}"
+        if (text != shown) { shown = text; getSystemService(NotificationManager::class.java).notify(ID, n) }
+    }
+
     private fun notification(): Notification {
+        if (!live(this)) return Notification.Builder(this, "live").setSmallIcon(R.drawable.ic_power)
+            .setContentTitle("TailDeck").setContentText("Schaltet Tailscale ein, sobald du dein WLAN zuhause verlässt")
+            .setContentIntent(PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).build()
         val n = app.nas.state.value
         val s = n.status
         val text = n.power ?: n.error ?: if (s == null) "Verbinde mit dem NAS…" else listOfNotNull(
@@ -106,7 +118,9 @@ class LiveService : Service() {
         var running = false
             private set
 
-        fun wanted(ctx: Context): Boolean {
+        fun wanted(ctx: Context) = ctx.app.home.value != null || live(ctx)
+
+        private fun live(ctx: Context): Boolean {
             val s = ctx.app.nas.state.value
             return s.login && s.live && !s.blocked &&
                 AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, NasWidgetReceiver::class.java)).isNotEmpty()

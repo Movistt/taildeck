@@ -63,7 +63,11 @@ const { server, dsm } = require('./fakes')
     const never = w.getByRole('switch', { name: /Immer angemeldet/ }); assert.equal(await never.getAttribute('aria-checked'), 'false'); await shot('geraet')
     await never.click(); await w.getByText('nas bleibt angemeldet').waitFor(); assert.equal(await never.getAttribute('aria-checked'), 'true')
     assert.deepEqual(web.calls.findLast((c) => c.path.endsWith('/key')).body, { keyExpiryDisabled: true })
-    await w.keyboard.press('Escape')
+    // Ein Dienst, der antwortet: Symbol und Zustand erscheinen auf dem Dashboard
+    await w.getByText('Dienst hinzufügen').click(); await w.getByLabel('Name', { exact: true }).fill('Home Assistant'); await w.getByLabel('Adresse mit Port').fill(box.url); await w.getByRole('button', { name: 'Speichern' }).click()
+    await w.locator('.services').waitFor({ state: 'detached' }); await w.keyboard.press('Escape')
+    await nav('Dashboard'); const tile = w.locator('.services button', { hasText: 'Home Assistant' })
+    await tile.getByLabel('erreichbar', { exact: true }).waitFor(); await tile.locator('img').waitFor(); await w.locator('.services button', { hasText: 'NAS-Oberfläche' }).getByLabel('nicht erreichbar').waitFor()
 
     // Exit Node
     await nav('Exit Node'); await w.getByRole('radio', { name: /nas/ }).click(); await w.getByText('Internet läuft über nas').waitFor()

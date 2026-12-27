@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
@@ -110,6 +111,37 @@ class ScreenTest {
         show { androidx.compose.foundation.layout.Column { DeviceDetails(d, state, object : Actions { override fun keepSignedIn(device: Device, on: Boolean) { kept = on } }) {} } }
         rule.onNodeWithText("Wird in 5 Tagen abgemeldet").assertExists(); shot("geraet_ablauf")
         rule.onNodeWithText("Immer angemeldet lassen").performClick(); assertEquals(true, kept)
+    }
+
+    private fun icon(color: Int) = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888).apply {
+        android.graphics.Canvas(this).drawCircle(48f, 48f, 44f, android.graphics.Paint().apply { this.color = color })
+    }
+
+    @Test fun services() {
+        val links = listOf("Home Assistant", "Pi-hole", "Fotos", "NAS", "Drucker mit langem Namen").map { Link(it, "http://100.101.10.1/$it") }
+        var opened = ""
+        val s = state.copy(
+            links = mapOf("n1" to links), up = mapOf(links[0].url to true, links[1].url to true, links[2].url to false, links[4].url to true),
+            icons = mapOf(links[0].url to icon(0xFF41BDF5.toInt()), links[1].url to icon(0xFFE0424E.toInt())),
+        )
+        show { AppScreen(s, object : Actions { override fun open(url: String) { opened = url } }) }
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Fotos, nicht erreichbar")).assertExists()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("NAS, Zustand unbekannt")).assertExists()
+        shot("dienste")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Home Assistant, erreichbar")).performClick()
+        assertEquals("http://100.101.10.1/Home Assistant", opened)
+    }
+
+    @Test fun lockScreen() { show { LockScreen {} }; shot("gesperrt") }
+
+    @Test fun awayIsExplained() {
+        var on = false
+        show { AppScreen(state, object : Actions { override fun autoVpn(o: Boolean) { on = o } }) }
+        rule.onNodeWithText("Einstellungen").performClick()
+        rule.onNodeWithText("Unterwegs automatisch einschalten").performScrollTo().performClick()
+        assertEquals(false, on)
+        rule.onNodeWithText("Weiter").performClick(); assertEquals(true, on)
+        rule.onAllNodes(isDialog()).onFirst().captureRoboImage("build/shots/einstellungen_neu.png")
     }
 
     @Test fun nasLight() { show(dark = false) { AppScreen(state.copy(nas = nasState), once, startTab = 2) }; shot("nas_hell") }

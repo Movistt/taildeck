@@ -68,6 +68,11 @@ function dsm() {
     req.on('data', (c) => { body += c })
     req.on('end', () => {
       const url = new URL(req.url, 'http://x'), q = Object.fromEntries([...url.searchParams, ...new URLSearchParams(body)])
+      if (!url.pathname.startsWith('/webapi/')) {
+        if (url.pathname === '/') { res.setHeader('content-type', 'text/html'); return res.end('<html><head><link rel="icon" sizes="16x16" href="klein.png"><link rel="apple-touch-icon" href="/bilder/logo.svg?v=1"></head></html>') }
+        if (url.pathname === '/bilder/logo.svg') return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#41BDF5"/></svg>')
+        res.statusCode = 404; return res.end()
+      }
       calls.push({ method: req.method, url: req.url, q })
       const ok = (data) => res.end(JSON.stringify({ success: true, data })), bad = (code) => res.end(JSON.stringify({ success: false, error: { code } }))
       if (q.api === 'SYNO.API.Info') return ok(apis)

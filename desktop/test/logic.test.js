@@ -83,3 +83,15 @@ test('NAS: Werte, Anmeldung und Meldungen', async () => {
     await n.power('reboot'); assert.equal(box.st.power, 'reboot')
   } finally { box.close() }
 })
+
+test('Dienste: Symbole und Erreichbarkeit', async () => {
+  const { Services, iconLinks } = require('../src/services')
+  assert.deepEqual(iconLinks('<LINK rel="shortcut icon" href=/a.ico><link href=\'/b.png?x=1&amp;y=2\' rel="icon" sizes="192x192"><link rel="mask-icon" href="c.svg"><link rel="stylesheet" href="d.css">'), ['/b.png?x=1&y=2', '/a.ico'])
+  const box = await require('./fakes').dsm()
+  const s = new Services()
+  await s.check([box.url, 'mailto:x', 'http://127.0.0.1:1'], true)
+  assert.deepEqual(s.up, { [box.url]: true, 'mailto:x': null, 'http://127.0.0.1:1': false })
+  assert.match(s.icons[box.url], /^data:image\/svg\+xml;base64,/)
+  await s.check([box.url], false); assert.deepEqual(s.up, {})
+  box.close()
+})

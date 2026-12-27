@@ -7,6 +7,7 @@ const { Api, keyId, readToken } = require('./api')
 const { merge } = require('./model')
 const { Traffic } = require('./traffic')
 const { Nas, NasError, probe, problems } = require('./nas')
+const { Services } = require('./services')
 const updates = require('./updates')
 
 // Nur in der Entwicklung: Tests ersetzen Tailscale und die Schnittstelle durch Attrappen.
@@ -38,7 +39,7 @@ const api = (t = token()) => {
 const cli = () => ts.findCli(dev.cli)
 let win, tray, quitting = false
 let local = null, localError = null, remote = null, apiError = null, pending = null
-const offline = new Map()
+const offline = new Map(), services = new Services()
 
 const devices = () => merge(remote?.devices, local)
 
@@ -109,7 +110,7 @@ function view() {
     on: !!local?.on, needsLogin: !!local?.needsLogin, pending, me: local?.me || null, self: local?.self || null,
     devices: list, users: remote?.users || [], invites: remote?.invites || [],
     hasToken: !!cfg.token, expires: cfg.expires, error: localError || apiError,
-    links: cfg.links, watched: cfg.watched, theme: cfg.theme, tray: cfg.tray, newWarn: cfg.newWarn !== false,
+    links: cfg.links, up: services.up, icons: services.icons, watched: cfg.watched, theme: cfg.theme, tray: cfg.tray, newWarn: cfg.newWarn !== false,
     autostart: app.getLoginItemSettings().openAtLogin,
     series: { '5m': traffic.series('5m'), '1h': traffic.series('1h'), '24h': traffic.series('24h') },
     nas: { connected: !!cfg.nas, key: cfg.nas?.key, name: cfg.nas?.name, status: nas.status, error: nas.error, power: nas.power?.what || null, blocked: nas.blocked, history: nas.history, warn: cfg.nasWarn !== false, limit: cfg.nasLimit || 90 },
@@ -121,6 +122,8 @@ function push() {
   if (win && !win.isDestroyed()) win.webContents.send('state', view())
   drawTray()
 }
+
+const pollServices = () => services.check(Object.values(cfg.links).flat().map((l) => l.url), !!local?.on)
 
 async function pollLocal() {
   const c = cli()
@@ -248,6 +251,7 @@ const actions = {
     const clean = list.filter((l) => l.label && LINK.test(l.url)).map((l) => ({ label: String(l.label), url: String(l.url) }))
     if (clean.length) cfg.links[key] = clean; else delete cfg.links[key]
     save()
+    pollServices().then(push, () => {})
   },
   watch({ key, on }) { cfg.watched = cfg.watched.filter((k) => k !== key).concat(on ? [key] : []); offline.delete(key); save() },
   theme({ theme }) { cfg.theme = ['light', 'system'].includes(theme) ? theme : 'dark'; nativeTheme.themeSource = cfg.theme; save() },
@@ -336,6 +340,7 @@ app.whenReady().then(() => {
   loop(pollLocal, 4000, 30000)
   loop(pollRemote, 30000, 60000)
   loop(pollNas, 5000, 60000)
+  loop(pollServices, 15000, 600000)
   setInterval(save, 5 * 60 * 1000)
   updates.start(push)
 })

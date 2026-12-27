@@ -199,7 +199,7 @@ private suspend fun request(base: String, path: String, params: Map<String, Stri
     var c: HttpURLConnection? = null
     try {
         c = open(URL(base + path + if (post) "" else "?$body")) as HttpURLConnection
-        if (c is HttpsURLConnection) { c.sslSocketFactory = ownCertificates; c.setHostnameVerifier { _, _ -> true } }
+        if (c is HttpsURLConnection) c.trustTunnel()
         c.connectTimeout = 8_000; c.readTimeout = timeout; c.instanceFollowRedirects = false; c.useCaches = false
         if (post) {
             c.requestMethod = "POST"; c.doOutput = true
@@ -219,11 +219,16 @@ private suspend fun request(base: String, path: String, params: Map<String, Stri
     }
 }
 
-/** Nur für das NAS im Tunnel, siehe [NasClient]. */
-private val ownCertificates by lazy { trustTunnel() }
+/** Nur für Gegenüber im Tunnel, siehe [NasClient]. */
+fun HttpsURLConnection.trustTunnel() {
+    sslSocketFactory = ownCertificates
+    setHostnameVerifier { _, _ -> true }
+}
+
+private val ownCertificates by lazy { ownCertificates() }
 
 @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
-private fun trustTunnel(): SSLSocketFactory =
+private fun ownCertificates(): SSLSocketFactory =
     SSLContext.getInstance("TLS").apply {
         init(null, arrayOf(object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, type: String) {}

@@ -206,7 +206,7 @@ internal fun SwitchLine(title: String, text: String, on: Boolean, onChange: (Boo
     Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-        Text(title)
+        Text(title, color = MaterialTheme.colorScheme.onSurface)
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Switch(on, null)

@@ -63,9 +63,16 @@ function ago(t) {
 }
 
 // ---------- Rahmen
+const allServices = () => S.devices.flatMap((d) => (S.links[d.key] || []).map((l) => ({ ...l, d })))
+function upDot(l) {
+  const up = S.up[l.url]
+  if (up == null) return null
+  const text = up ? 'erreichbar' : 'nicht erreichbar'
+  return h('span', { class: 'dot' + (up ? ' on' : ''), role: 'img', title: text, 'aria-label': text })
+}
 function side() {
   const item = (id, ic, text, extra) => h('button', { 'data-k': 'n' + id, 'aria-current': page === id ? 'page' : null, onclick: () => go(id) }, icon(ic), h('span', { class: 'grow cut' }, text), extra)
-  const services = S.devices.flatMap((d) => (S.links[d.key] || []).map((l) => ({ ...l, d })))
+  const services = allServices()
   const mine = S.users.find((u) => u.loginName === S.me?.login)
   $('side').replaceChildren(
     h('div', { class: 'brand' }, h('img', { src: 'icon.png', alt: '' }), 'TailDeck'),
@@ -75,7 +82,7 @@ function side() {
       item('people', 'people', 'Personen', S.invites.length ? h('span', { class: 'count', title: 'Offene Einladungen' }, String(S.invites.length)) : null),
       item('nas', 'server', 'NAS'), item('exit', 'globe', 'Exit Node'), item('settings', 'gear', 'Einstellungen'),
       services.length ? h('h3', {}, 'Dienste') : null,
-      services.map((l, i) => h('button', { 'data-k': 's' + i, title: `${l.d.name}: ${l.url}`, onclick: () => act('open', { url: l.url }) }, icon('link'), h('span', { class: 'cut' }, l.label))),
+      services.map((l, i) => h('button', { 'data-k': 's' + i, title: `${l.d.name}: ${l.url}`, onclick: () => act('open', { url: l.url }) }, S.icons[l.url] ? h('img', { class: 'i', src: S.icons[l.url], alt: '' }) : icon('link'), h('span', { class: 'cut grow' }, l.label), upDot(l))),
     ),
     S.me ? h('div', { class: 'me' }, h('span', { class: 'face' }, initials(S.me.name)), h('div', { class: 'grow' }, h('div', { class: 'cut name' }, S.me.name), mine ? h('div', { class: 'dim' }, role(mine.role)) : null)) : '',
   )
@@ -178,6 +185,9 @@ function home() {
       stat('Empfangen', last ? rate(last.rx) : '–', 'aktuell', 'down', 'var(--s3)', spark(pts, 'rx', 'var(--s3)')),
       stat('Gesendet', last ? rate(last.tx) : '–', 'aktuell', 'up', 'var(--s2)', spark(pts, 'tx', 'var(--s2)')),
       stat('Personen', S.hasToken ? String(S.users.length) : '–', S.hasToken ? `davon ${admins} mit Admin-Rechten` : 'Schlüssel nötig', 'people', 'var(--s4)', null)),
+    allServices().length ? h('div', { class: 'services' }, allServices().map((l, i) => h('button', { class: 'card', 'data-k': 'q' + i, title: l.url, onclick: () => act('open', { url: l.url }) },
+      h('span', { class: 'logo' }, S.icons[l.url] ? h('img', { src: S.icons[l.url], alt: '' }) : l.label.trim()[0]?.toUpperCase()),
+      h('span', { class: 'grow' }, h('div', { class: 'cut name' }, l.label), h('div', { class: 'cut dim' }, l.d.name)), upDot(l)))) : null,
     h('div', { class: 'grid' }, h('div', { class: 'stack' }, chart), h('div', { class: 'stack' },
       h('div', { class: 'card pad' }, h('h2', {}, 'Verkehr nach Gerät'), h('p', { class: 'dim' }, 'Seit dem Start von TailDeck'),
         slices.length ? h('div', { class: 'donut' }, donut(slices, bytes(total)), h('ul', {}, slices.map((s) => h('li', {}, h('span', { class: 'dotk', style: { background: s.color } }), h('span', { class: 'grow cut' }, s.label), h('span', { class: 'num' }, `${Math.round(s.value / total * 100)}%`)))))

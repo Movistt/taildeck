@@ -90,6 +90,15 @@ class Store(context: Context) {
         get() = read("known", null)
         set(v) = write("known", v)
 
+    /** Name des WLANs zuhause. null = Tailscale unterwegs nicht von selbst einschalten. */
+    var home: String?
+        get() = p.getString("home", null)
+        set(v) = p.edit { putString("home", v) }
+
+    var lock: Boolean
+        get() = p.getBoolean("lock", false)
+        set(v) = p.edit { putBoolean("lock", v) }
+
     var newWarn: Boolean
         get() = p.getBoolean("newWarn", true)
         set(v) = p.edit { putBoolean("newWarn", v) }

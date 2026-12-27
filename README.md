@@ -13,6 +13,12 @@ Windows warnt beim ersten Start vor einem unbekannten Herausgeber, weil die App 
 
 Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen Access Token von login.tailscale.com. Er bleibt verschlüsselt auf dem Gerät.
 
+## Am Handy
+
+- **Dienste:** Adressen, die du bei einem Gerät hinterlegst, erscheinen als Kacheln mit Symbol und Zustand.
+- **Unterwegs automatisch einschalten:** Tailscale startet, sobald das Handy das WLAN zuhause verlässt. Android gibt den Namen des WLANs nur mit der Standort-Berechtigung «Immer zulassen» heraus. TailDeck speichert nur diesen Namen auf dem Handy.
+- **App-Sperre:** TailDeck öffnet nur mit Fingerabdruck, Gesicht oder PIN. Widgets und Meldungen bleiben sichtbar.
+
 ## NAS überwachen
 
 TailDeck zeigt CPU, RAM, Netzwerk, Festplatten, Speicher und Container eines Synology-NAS und meldet Probleme. Container lassen sich starten und stoppen, das NAS neu starten und herunterfahren. Auf dem NAS muss dafür nichts installiert werden.
