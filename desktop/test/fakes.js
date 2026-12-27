@@ -57,7 +57,42 @@ function server() {
   return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok({ calls, url: `http://127.0.0.1:${s.address().port}`, close: () => s.close() })))
 }
 
-module.exports = { status, server }
+/** Nachgestelltes DSM. Antworten im Format echter Geräte, zweistufige Anmeldung mit Code 123456. */
+function dsm() {
+  const calls = [], st = { otp: true, expire: false, stopped: false, hot: false, cpu: 9, admin: true }
+  const apis = Object.fromEntries([['SYNO.API.Auth', 7], ['SYNO.Core.System.Utilization', 1], ['SYNO.DSM.Info', 2], ['SYNO.Storage.CGI.Storage', 1], ['SYNO.Docker.Container', 1], ['SYNO.Docker.Container.Resource', 1]].map(([k, v]) => [k, { path: 'entry.cgi', minVersion: 1, maxVersion: v }]))
+  let n = 0
+  const s = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://x'), q = Object.fromEntries([...url.searchParams, ...new URLSearchParams(body)])
+      calls.push({ method: req.method, url: req.url, q })
+      const ok = (data) => res.end(JSON.stringify({ success: true, data })), bad = (code) => res.end(JSON.stringify({ success: false, error: { code } }))
+      if (q.api === 'SYNO.API.Info') return ok(apis)
+      if (q.api === 'SYNO.API.Auth') {
+        if (q.account !== 'admin' || q.passwd !== 'geh&eim ') return bad(400)
+        if (st.otp && q.device_id !== 'gerät1' && !q.otp_code) return bad(403)
+        if (st.otp && q.device_id !== 'gerät1' && q.otp_code !== '123456') return bad(404)
+        st.sid = 'sid' + ++n; return ok({ sid: st.sid, ...(q.otp_code && { device_id: 'gerät1' }), is_portal_port: false })
+      }
+      if (q._sid !== st.sid || st.expire) { st.expire = false; return bad(119) }
+      if (q.api === 'SYNO.Core.System.Utilization') {
+        if (!st.admin) return bad(105)
+        const w = Math.sin(Date.now() / 9000)
+        return ok({ cpu: { user_load: st.cpu - 5, system_load: 2, other_load: 3 }, memory: { memory_size: 4194304, real_usage: 24, total_real: 3867268 }, network: [{ device: 'total', rx: Math.round(2.1e6 + 9e5 * w), tx: Math.round(8e5 + 5e5 * w) }, { device: 'eth0', rx: 1, tx: 1 }] })
+      }
+      if (q.api === 'SYNO.DSM.Info') return ok({ model: 'DS918+', ram: 4096, temperature: 40, temperature_warn: st.hot, uptime: 155084 })
+      if (q.api === 'SYNO.Storage.CGI.Storage') return ok({ volumes: [{ id: 'volume_1', vol_path: '/volume1', size: { total: '38378964738048', used: '26724878606336' } }] })
+      if (q.api === 'SYNO.Docker.Container') return ok({ containers: [{ name: 'homeassistant', status: 'running' }, { name: 'pihole', status: st.stopped ? 'stopped' : 'running' }, { name: 'alt', status: 'stopped' }] })
+      if (q.api === 'SYNO.Docker.Container.Resource') return ok({ resources: [{ name: 'homeassistant', cpu: 1.2345, memory: 412106688, memoryPercent: 10.1 }, { name: 'pihole', cpu: 0, memory: 21106688, memoryPercent: 0.5 }] })
+      bad(102)
+    })
+  })
+  return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok({ calls, st, port: s.address().port, url: `http://127.0.0.1:${s.address().port}`, close: () => s.close() })))
+}
+
+module.exports = { status, server, dsm }
 
 if (require.main === module) {
   const file = process.env.TAILDECK_FAKE

@@ -110,6 +110,7 @@ data class UiState(
     val version: String = "",
     /** Ergebnis der letzten Suche nach Updates von Hand. */
     val updateNote: String? = null,
+    val nas: NasState = NasState(),
 )
 
 interface Actions {
@@ -127,6 +128,11 @@ interface Actions {
     fun addWidget(kind: WidgetKind, device: Device? = null) {}
     fun update(update: Update) {}
     fun checkUpdate() {}
+    suspend fun pollNas() {}
+    fun connectNas(device: Device, port: Int, user: String, password: String, otp: String) {}
+    fun closeNasLogin() {}
+    fun warnNas(on: Boolean, limit: Int) {}
+    fun forgetNas() {}
     fun rename(device: Device, name: String) {}
     fun authorize(device: Device) {}
     fun remove(device: Device) {}
@@ -150,7 +156,7 @@ fun AppScreen(
     var exitDialog by rememberSaveable { mutableStateOf(false) }
     var invite by rememberSaveable { mutableStateOf(false) }
     var openDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(show) { if (show != null) { openDevice = show; onShown() } }
+    LaunchedEffect(show) { if (show != null && show != SHOW_NAS) { openDevice = show; onShown() } }
     val c = MaterialTheme.colorScheme
     // Ein warmer Schein oben rechts zeigt, dass die Verbindung steht.
     val glow by animateFloatAsState(if (s.ready && s.vpn.on) 0.28f else 0f, tween(600), label = "glow")
@@ -172,8 +178,9 @@ fun AppScreen(
                 Setup(s, a)
                 return@Column
             }
-            val pager = rememberPagerState(startTab) { 2 }
+            val pager = rememberPagerState(startTab) { 3 }
             val scope = rememberCoroutineScope()
+            LaunchedEffect(show) { if (show == SHOW_NAS) { pager.scrollToPage(2); onShown() } }
             Status(s, a)
             Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), Arrangement.spacedBy(12.dp)) {
                 Tile(R.drawable.ic_invite, "Einladen", Modifier.weight(1f), badge = s.invites.size) { invite = true }
@@ -181,13 +188,17 @@ fun AppScreen(
                 Tile(R.drawable.ic_settings, "Einstellungen", Modifier.weight(1f)) { settings = true }
             }
             Row(Modifier.padding(20.dp, 16.dp, 20.dp, 8.dp).selectableGroup(), Arrangement.spacedBy(4.dp)) {
-                listOf("Geräte", "Personen").forEachIndexed { i, t ->
+                listOf("Geräte", "Personen", "NAS").forEachIndexed { i, t ->
                     TabLabel(t, pager.currentPage == i) { scope.launch { pager.animateScrollToPage(i) } }
                 }
             }
             PullToRefreshBox(s.busy, a::refresh, Modifier.fillMaxSize()) {
                 HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-                    if (page == 0) DevicesTab(s, a) { openDevice = it.key } else PeopleTab(s, a)
+                    when (page) {
+                        0 -> DevicesTab(s, a) { openDevice = it.key }
+                        1 -> PeopleTab(s, a)
+                        else -> NasTab(s, a)
+                    }
                 }
             }
         }
@@ -213,7 +224,7 @@ private fun UpdateRow(u: Update, progress: Float?, a: Actions) = Row(
 @Composable
 private fun TabLabel(text: String, selected: Boolean, onClick: () -> Unit) = Box(
     Modifier.clip(CircleShape).background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-        .selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 22.dp),
+        .selectable(selected, role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = if (LocalConfiguration.current.screenWidthDp < 380) 14.dp else 22.dp),
     Alignment.Center,
 ) {
     Text(
@@ -319,7 +330,7 @@ private fun Status(s: UiState, a: Actions) {
 }
 
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) =
+internal fun Group(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(PanelShape).panel().padding(vertical = 6.dp), content = content)
 
 @Composable
@@ -343,14 +354,14 @@ private fun DevicesTab(s: UiState, a: Actions, onOpen: (Device) -> Unit) {
 }
 
 @Composable
-private fun Header(text: String) = Text(
+internal fun Header(text: String) = Text(
     text, Modifier.padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = 8.dp),
     style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
 /** Online ist ein gefüllter Punkt, offline ein Ring: auch ohne Farbe unterscheidbar. */
 @Composable
-private fun Dot(online: Boolean) {
+internal fun Dot(online: Boolean) {
     val c = MaterialTheme.colorScheme
     Box(
         Modifier.size(10.dp).semantics { contentDescription = if (online) "online" else "offline" }.then(
@@ -438,7 +449,7 @@ fun ColumnScope.DeviceDetails(d: Device, s: UiState, a: Actions, onClose: () -> 
 }
 
 @Composable
-private fun ActionLine(text: String, danger: Boolean = false, onClick: () -> Unit) = Box(
+internal fun ActionLine(text: String, danger: Boolean = false, onClick: () -> Unit) = Box(
     Modifier.fillMaxWidth().clip(CircleShape).clickable(onClick = onClick).heightIn(min = 52.dp), Alignment.CenterStart,
 ) { Text(text, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
 
@@ -455,7 +466,7 @@ private fun CopyLine(label: String, value: String, a: Actions) = Row(
 }
 
 @Composable
-private fun Confirm(title: String, text: String, action: String, onClose: () -> Unit, onOk: () -> Unit) = AlertDialog(
+internal fun Confirm(title: String, text: String, action: String, onClose: () -> Unit, onOk: () -> Unit) = AlertDialog(
     onClose, title = { Text(title) }, text = { Text(text) },
     confirmButton = { TextButton({ onClose(); onOk() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
     dismissButton = { TextButton(onClose) { Text("Abbrechen") } },

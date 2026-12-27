@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { _electron } = (() => { try { return require('playwright') } catch { return require('playwright-core') } })()
-const { server } = require('./fakes')
+const { server, dsm } = require('./fakes')
 
 ;(async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taildeck-')), fake = path.join(dir, 'fake.json'), shots = process.env.SHOTS || dir
@@ -14,10 +14,10 @@ const { server } = require('./fakes')
   const minute = Math.floor(Date.now() / 60000) * 60000
   const minutes = Array.from({ length: 1400 }, (_, i) => ({ t: minute - (1400 - i) * 60000, n: 1, online: 4 + (i % 300 > 150), rx: 2e6 + 1.6e6 * Math.sin(i / 90) + 4e5 * Math.sin(i / 7), tx: 9e5 + 6e5 * Math.sin(i / 120 + 1) })).filter((_, i) => i < 500 || i > 620)
   fs.mkdirSync(path.join(dir, 'data')); fs.writeFileSync(path.join(dir, 'data', 'taildeck.json'), JSON.stringify({ minutes }))
-  const web = await server()
+  const web = await server(), box = await dsm()
   const app = await _electron.launch({
     executablePath: require('electron'), args: [path.join(__dirname, '..'), ...(process.platform === 'linux' ? ['--no-sandbox', '--password-store=basic'] : [])],
-    env: { ...process.env, TAILDECK_CLI: JSON.stringify([process.execPath, path.join(__dirname, 'fakes.js')]), TAILDECK_FAKE: fake, TAILDECK_API: web.url, TAILDECK_DATA: path.join(dir, 'data') },
+    env: { ...process.env, TAILDECK_CLI: JSON.stringify([process.execPath, path.join(__dirname, 'fakes.js')]), TAILDECK_FAKE: fake, TAILDECK_API: web.url, TAILDECK_NAS: box.url, TAILDECK_DATA: path.join(dir, 'data') },
   })
   const errors = []
   try {
@@ -78,6 +78,26 @@ const { server } = require('./fakes')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700)); await w.waitForTimeout(500); await shot('schmal')
     assert.equal(await w.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
 
+    // NAS: falsches Passwort, zweistufige Anmeldung, Werte, Meldung bei gestopptem Container
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1240, 900))
+    await w.getByRole('button', { name: 'NAS', exact: true }).click(); await w.getByRole('button', { name: 'NAS verbinden' }).click()
+    assert.equal(await w.getByRole('radio', { name: 'nas', exact: true }).getAttribute('aria-checked'), 'true')
+    await w.getByLabel('Benutzer').fill('admin'); await w.getByLabel('Passwort').fill('falsch'); await w.getByRole('button', { name: 'Verbinden', exact: true }).click()
+    await w.getByText('Benutzer oder Passwort stimmt nicht').waitFor(); await shot('nas-anmelden')
+    await w.getByLabel('Passwort').fill('geh&eim '); await w.getByRole('button', { name: 'Verbinden', exact: true }).click()
+    await w.getByLabel('Code aus der Authenticator-App').fill('123456'); await w.getByRole('button', { name: 'Verbinden', exact: true }).click()
+    await w.getByText('40 °C').waitFor(); await w.getByText('homeassistant').waitFor()
+    assert.ok(!/geh&eim|gerät1/.test(fs.readFileSync(path.join(dir, 'data', 'taildeck.json'), 'utf8')))
+    assert.ok(box.calls.every((c) => !/passwd|otp_code/.test(c.url)), 'Passwort darf nicht in der Adresse stehen')
+    box.st.expire = true; box.st.stopped = true
+    await w.waitForTimeout(16500); assert.equal(await w.getByRole('row', { name: /pihole/ }).getByText('Gestoppt').count(), 1)
+    await shot('nas'); await w.getByRole('button', { name: '80%' }).click(); await w.waitForTimeout(300)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'data', 'taildeck.json'))).nasLimit, 80)
+    // Verweigert DSM die Anmeldung, hört TailDeck auf zu fragen, sonst sperrt DSM die Adresse
+    box.st.admin = false; await w.getByText('Gruppe «administrators»').waitFor(); const asked = box.calls.length
+    await w.waitForTimeout(6000); assert.equal(box.calls.length, asked)
+    await w.getByRole('button', { name: 'Trennen', exact: true }).click(); await w.getByRole('button', { name: 'Löschen' }).click(); await w.getByRole('button', { name: 'NAS verbinden' }).waitFor()
+
     // Trennen und verbinden
     const power = w.locator('#tools').getByRole('switch')
     await power.click(); await w.locator('#tools').getByText('Getrennt').waitFor(); assert.equal(JSON.parse(fs.readFileSync(fake)).on, false)
@@ -87,5 +107,5 @@ const { server } = require('./fakes')
   } catch (e) {
     const w = app.windows()[0]; await w?.screenshot({ path: path.join(shots, 'pc-fehler.png') }).catch(() => {})
     console.error(e.message.split('\n').slice(0, 12).join('\n'), errors); process.exitCode = 1
-  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); web.close() }
+  } finally { await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {}); web.close(); box.close() }
 })()

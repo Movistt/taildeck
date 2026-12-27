@@ -57,6 +57,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         app.vpn.value = Vpn.read(app)
         checkExpiry()
         checkUpdate()
+        checkNas()
         try {
             var devices = app.repo.refreshDevices()
             val suspects = offlineWatched(devices) - app.store.offlineNotified
@@ -94,6 +95,19 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
         }
         app.store.offlineNotified = offline
+    }
+
+    /** Kurze Spitzen bei CPU und RAM zählen nicht, darum wird bei hoher Last eine Minute lang nachgemessen. */
+    private suspend fun checkNas() {
+        var s = app.nas.poll() ?: return
+        val limit = app.store.nasLimit
+        repeat(3) {
+            if (s.cpu < limit && s.ram < limit) return@repeat
+            delay(20_000)
+            s = app.nas.poll() ?: return
+        }
+        val texts = app.nas.newProblems(s)
+        if (texts.isNotEmpty()) notify(app, "nas", 1, app.nas.state.value.name, texts.joinToString("\n"))
     }
 
     private suspend fun checkUpdate() {
@@ -134,6 +148,6 @@ private fun notify(ctx: Context, channel: String, id: Int, title: String, text: 
     ctx.getSystemService(NotificationManager::class.java).notify(
         channel, id,
         Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_power)
-            .setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build(),
+            .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build(),
     )
 }

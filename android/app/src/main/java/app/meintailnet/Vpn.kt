@@ -33,16 +33,22 @@ object Vpn {
     fun installed(ctx: Context) = ctx.packageManager.getLaunchIntentForPackage(PKG) != null
 
     @Suppress("DEPRECATION")
-    fun read(ctx: Context): VpnState {
+    private fun <T> find(ctx: Context, use: (Network, LinkProperties, InetAddress) -> T): T? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         for (n in cm.allNetworks) {
             if (cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) continue
             val lp = cm.getLinkProperties(n) ?: continue
             val ip = lp.linkAddresses.map { it.address }.firstOrNull(::isTailscaleIp) ?: continue
-            return VpnState(true, ip.hostAddress, lp.routes.any { it.isDefaultRoute })
+            return use(n, lp, ip)
         }
-        return VpnState()
+        return null
     }
+
+    fun read(ctx: Context): VpnState =
+        find(ctx) { _, lp, ip -> VpnState(true, ip.hostAddress, lp.routes.any { it.isDefaultRoute }) } ?: VpnState()
+
+    /** Netz von Tailscale. Was darüber läuft, kann nicht neben dem Tunnel hinausgehen. */
+    fun network(ctx: Context): Network? = find(ctx) { n, _, _ -> n }
 
     fun changes(ctx: Context): Flow<VpnState> = callbackFlow {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)

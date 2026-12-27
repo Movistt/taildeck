@@ -25,6 +25,7 @@ class App : Application() {
     lateinit var store: Store
     lateinit var repo: Repo
     lateinit var updater: Updater
+    lateinit var nas: NasMonitor
 
     val vpn = MutableStateFlow(VpnState())
 
@@ -39,6 +40,7 @@ class App : Application() {
         store = Store(this)
         repo = Repo(store)
         updater = Updater(this)
+        nas = NasMonitor(this, store)
         night = MutableStateFlow(store.night)
         widgets = MutableStateFlow(store.widgets)
         NightMode.apply(this, store.night)
@@ -47,6 +49,7 @@ class App : Application() {
             listOf(
                 NotificationChannel("offline", "Gerät offline", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel("nas", "NAS", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("key", "Zugangsschlüssel", NotificationManager.IMPORTANCE_DEFAULT),
             )
         )
@@ -89,6 +92,7 @@ class App : Application() {
     }
 
     fun logout() {
+        nas.forget()
         repo.logout()
         widgets.value = store.widgets
         WidgetImages.prune(this, emptySet(), 0)
@@ -99,6 +103,7 @@ class App : Application() {
         ToggleWidget().updateAll(this)
         DevicesWidget().updateAll(this)
         DeviceWidget().updateAll(this)
+        NasWidget().updateAll(this)
     }
 }
 

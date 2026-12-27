@@ -142,3 +142,25 @@ class OpenDeviceTest {
         app.removeWidgets(setOf(12)); assertNull(Store(app).widgets[12])
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [31, 35])
+class NasMonitorTest {
+    private val app get() = RuntimeEnvironment.getApplication() as App
+
+    @Test fun nothingLeavesWithoutTunnel() = kotlinx.coroutines.runBlocking {
+        assertFalse(app.nas.connect(NAS, 5000, "admin", "x", null))
+        assertEquals("Schalte Tailscale zuerst ein", app.nas.state.value.problem)
+        assertNull(app.nas.poll())
+    }
+
+    @Test fun warnsOnce() {
+        app.store.nasRan = setOf("pihole")
+        val s = NasStatus(containers = listOf(NasContainer("pihole", false)))
+        assertEquals(1, app.nas.newProblems(s).size); assertEquals(0, app.nas.newProblems(s).size)
+        app.nas.newProblems(NasStatus(containers = listOf(NasContainer("pihole", true))))
+        assertEquals(1, app.nas.newProblems(s).size)
+        app.nas.setWarn(false, 80)
+        assertEquals(0, app.nas.newProblems(s.copy(cpu = 99)).size); assertEquals(80, Store(app).nasLimit)
+    }
+}

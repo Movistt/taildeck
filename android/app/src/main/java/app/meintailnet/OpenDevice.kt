@@ -43,6 +43,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 const val EXTRA_DEVICE = "device"
 
+/** Statt eines Geräts: den NAS-Bereich zeigen. */
+const val SHOW_NAS = "#nas"
+
 class OpenDeviceActivity : ComponentActivity() {
     private var failed by mutableStateOf(false)
 

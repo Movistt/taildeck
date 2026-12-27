@@ -1,6 +1,7 @@
 package app.meintailnet
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
@@ -16,6 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.net.toUri
+import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -59,13 +61,14 @@ class MainActivity : ComponentActivity(), Actions {
             val sync by app.repo.lastSync.collectAsState()
             val night by app.night.collectAsState()
             val update by app.updater.available.collectAsState()
+            val nas by app.nas.state.collectAsState()
             val progress by app.updater.progress.collectAsState()
             AppTheme {
                 AppScreen(
                     UiState(
                         ready, vpn, pending, sortDevices(devices), users, invites, links, watched, expires, sync,
                         app.store.lastExitNode, busy.value, error.value, newInvite.value, night, update, progress,
-                        BuildConfig.VERSION_NAME, updateNote.value,
+                        BuildConfig.VERSION_NAME, updateNote.value, nas,
                     ),
                     this, snackbar, show = show.value, onShown = { show.value = null },
                 )
@@ -81,6 +84,11 @@ class MainActivity : ComponentActivity(), Actions {
                 }
             }
         }
+    }
+
+    companion object {
+        fun showNas(ctx: Context): Intent = Intent(ctx, MainActivity::class.java).putExtra(EXTRA_DEVICE, SHOW_NAS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 
     private fun say(text: String) { lifecycleScope.launch { snackbar.showSnackbar(text) } }
@@ -166,7 +174,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun watch(device: Device, on: Boolean) {
         app.repo.setWatched(device.key, on)
-        if (on && Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (on) allowNotifications()
     }
 
     override fun update(update: Update) {
@@ -179,6 +187,33 @@ class MainActivity : ComponentActivity(), Actions {
                 say(e.message ?: "Das Update konnte nicht geladen werden")
             }
         }
+    }
+
+    override suspend fun pollNas() { if (app.nas.poll() != null) NasWidget().updateAll(this) }
+
+    override fun connectNas(device: Device, port: Int, user: String, password: String, otp: String) {
+        lifecycleScope.launch {
+            if (app.nas.connect(device, port, user, password, otp)) {
+                app.updateWidgets()
+                if (app.store.nasWarn) allowNotifications()
+            }
+        }
+    }
+
+    override fun closeNasLogin() = app.nas.closeLogin()
+
+    override fun warnNas(on: Boolean, limit: Int) {
+        app.nas.setWarn(on, limit)
+        if (on) allowNotifications()
+    }
+
+    override fun forgetNas() {
+        app.nas.forget()
+        lifecycleScope.launch { app.updateWidgets() }
+    }
+
+    private fun allowNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun checkUpdate() {

@@ -120,4 +120,15 @@ class WidgetTest {
     }
 
     @Test fun unset() { assertTrue("Gerät wählen" in texts(render(DeviceWidget(), "geraet_leer", 92, 108))) }
+
+    @Test fun nas() {
+        assertTrue("App öffnen und NAS verbinden" in texts(render(NasWidget(), "nas_leer", 330, 120)))
+        app.nas.state.value = NasState(true, "n1", "nas", NasStatus(System.currentTimeMillis(), "DS918+", 40, false, 12, 24, 0, 1, 1, listOf(NasSpace("volume1", 70))))
+        for (p in Preset.entries) {
+            val t = texts(render(NasWidget(p.on(WidgetConfig())), "design_${p.name}_nas", 330, 120))
+            assertTrue(t.toString(), t.containsAll(listOf("nas", "12%", "24%", "70%", "40°")))
+        }
+        assertTrue("70%" in texts(render(NasWidget(), "nas_klein", 160, 160)))
+        assertTrue("nas" !in texts(render(NasWidget(), "nas_flach", 330, 75)))
+    }
 }

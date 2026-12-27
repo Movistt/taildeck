@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -63,6 +64,41 @@ class ScreenTest {
     @Test fun light() { show(dark = false) { AppScreen(state, object : Actions {}) }; shot("hell") }
 
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun small() { show { AppScreen(state, object : Actions {}) }; shot("schmal") }
+
+    private val nasState = NasState(
+        true, "n1", "nas", NasStatus(System.currentTimeMillis(), "DS918+", 40, false, 12, 24, 4294967296, 2109549, 45097, listOf(NasSpace("volume1", 70)),
+            listOf(NasContainer("homeassistant", true, 1.2, 412106688), NasContainer("pihole", true, 0.0, 21106688), NasContainer("alt", false))),
+        (60 downTo 0).filter { it !in 30..36 }.map { i -> NasSample(System.currentTimeMillis() - i * 4000L, 12 + (i * 7) % 23, 24 + i % 3, 2_100_000L + (i * 7919L % 13) * 90_000, 400_000L + (i * 31L % 7) * 60_000) },
+    )
+
+    private var polls = 0
+
+    /** Misst einmal und wartet dann, sonst liefe die Testuhr endlos weiter. */
+    private val once = object : Actions { override suspend fun pollNas() { polls++; kotlinx.coroutines.awaitCancellation() } }
+
+    @Test fun nas() {
+        show { AppScreen(state.copy(nas = nasState), once, startTab = 2) }
+        rule.onNodeWithText("40 °C").assertExists(); rule.onNodeWithText("12%").assertExists(); rule.onNodeWithText("24%").assertExists()
+        assertEquals(true, polls > 0)
+        shot("nas")
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onLast().performScrollToIndex(4)
+        rule.onNodeWithText("Gestoppt").assertExists()
+        rule.onNodeWithText("homeassistant").assertExists()
+        shot("nas_unten")
+    }
+
+    @Test fun nasLight() { show(dark = false) { AppScreen(state.copy(nas = nasState), once, startTab = 2) }; shot("nas_hell") }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun nasSmall() { show { AppScreen(state.copy(nas = nasState), once, startTab = 2) }; shot("nas_schmal") }
+
+    @Test fun nasFromWidget() {
+        show { AppScreen(state, object : Actions {}, show = SHOW_NAS) }
+        rule.onNodeWithText("NAS verbinden").assertExists(); shot("nas_neu")
+        rule.mainClock.autoAdvance = false // der Cursor blinkt endlos
+        rule.onNodeWithText("Verbinden").performClick()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNode(isDialog()).captureRoboImage("build/shots/nas_anmelden.png")
+    }
 
     @Test fun searchUpdates() {
         var asked = 0; var got: Update? = null

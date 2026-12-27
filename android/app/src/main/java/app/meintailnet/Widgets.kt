@@ -28,6 +28,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -36,6 +37,7 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
@@ -76,6 +78,7 @@ abstract class WidgetReceiver : GlanceAppWidgetReceiver() {
 
 class ToggleWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = ToggleWidget() }
 class DevicesWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = DevicesWidget() }
+class NasWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = NasWidget() }
 class DeviceWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = DeviceWidget() }
 
 private class Look(
@@ -297,6 +300,78 @@ private fun DevicesContent(on: Boolean, devices: List<Device>, ready: Boolean, l
                 }
             }
         }
+    }
+}
+
+/** Letzte Messung des NAS. Android erneuert sie etwa alle 15 Minuten, der Pfeil sofort. */
+class NasWidget(private val preview: WidgetConfig? = null) : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.app
+        provideContent {
+            val nas by app.nas.state.collectAsState()
+            val night by app.night.collectAsState()
+            NasContent(nas, look(config(app, idOf(context, id), preview), night))
+        }
+    }
+}
+
+@Composable
+private fun NasContent(n: NasState, l: Look) {
+    val s = n.status
+    val open = actionStartActivity(MainActivity.showNas(LocalContext.current))
+    if (s == null) {
+        Box(GlanceModifier.fillMaxSize().surface(l).padding(16.dp).clickable(open), Alignment.Center) {
+            Text(if (n.login) "Noch keine Werte" else "App öffnen und NAS verbinden", style = TextStyle(color = l.muted, fontSize = 15.sp, fontFamily = Thin))
+        }
+        return
+    }
+    val cells = listOfNotNull(
+        Triple("CPU", "${s.cpu}%", s.cpu), Triple("RAM", "${s.ram}%", s.ram),
+        s.space.maxOfOrNull { it.percent }?.let { Triple("Speicher", "$it%", it) },
+        s.temperature?.let { Triple("Temperatur", "$it°", null) },
+    )
+    val size = LocalSize.current
+    val rows = if (size.width < 220.dp) cells.chunked(2) else listOf(cells)
+    Column(GlanceModifier.fillMaxSize().surface(l).padding(horizontal = 16.dp, vertical = 10.dp).clickable(open), Alignment.CenterVertically) {
+        // Auf niedrigen Widgets haben nur die Werte Platz.
+        if (size.height >= (if (rows.size > 1) 150.dp else 100.dp)) Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(n.name, GlanceModifier.defaultWeight(), style = TextStyle(color = l.muted, fontSize = 13.sp), maxLines = 1)
+            Text(clock(s.time), style = TextStyle(color = l.muted, fontSize = 13.sp), maxLines = 1)
+            Image(
+                ImageProvider(R.drawable.ic_refresh), "Aktualisieren", GlanceModifier.size(36.dp).padding(9.dp).clickable(actionRunCallback<RefreshNasAction>()),
+                colorFilter = ColorFilter.tint(l.text),
+            )
+        }
+        rows.forEach { row ->
+            Row(GlanceModifier.fillMaxWidth()) {
+                row.forEachIndexed { i, (label, value, percent) ->
+                    if (i > 0) Spacer(GlanceModifier.width(14.dp))
+                    Column(GlanceModifier.defaultWeight().semantics { contentDescription = "$label $value" }) {
+                        Text(value, style = TextStyle(color = l.text, fontSize = 26.sp, fontFamily = Thin), maxLines = 1)
+                        Text(label, style = TextStyle(color = l.muted, fontSize = 12.sp), maxLines = 1)
+                        if (percent != null) {
+                            Spacer(GlanceModifier.height(5.dp))
+                            LinearProgressIndicator(percent / 100f, GlanceModifier.fillMaxWidth().height(4.dp).cornerRadius(2.dp), l.accent, l.line)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun clock(time: Long): String =
+    java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochMilli(time))
+
+class RefreshNasAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val app = context.app
+        if (app.nas.poll() == null) app.nas.state.value.error?.let { text ->
+            withContext(Dispatchers.Main) { Toast.makeText(app, text, Toast.LENGTH_SHORT).show() }
+        }
+        NasWidget().updateAll(app)
     }
 }
 

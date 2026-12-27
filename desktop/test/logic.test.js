@@ -55,3 +55,24 @@ test('Schlüssel-ID', () => {
   assert.match(readToken('tskey-auth-kA-b').error, /Auth key/)
   assert.match(readToken('kA').error, /nicht der ganze/)
 })
+
+test('NAS: Werte, Anmeldung und Meldungen', async () => {
+  const { Nas, probe, problems } = require('../src/nas')
+  const { dsm } = require('./fakes')
+  const box = await dsm()
+  try {
+    assert.equal((await probe('127.0.0.1', box.port)).base, box.url)
+    await assert.rejects(new Nas({ base: box.url, user: 'admin', password: 'falsch' }).login(), { auth: true, otp: false })
+    const n = new Nas({ base: box.url, user: 'admin', password: 'geh&eim ' })
+    await assert.rejects(n.login(), { otp: true })
+    await n.login('123456')
+    const s = await n.read()
+    assert.deepEqual([s.model, s.temperature, s.cpu, s.ram, s.ramTotal, s.space[0].percent], ['DS918+', 40, 9, 24, 4294967296, 70])
+    assert.deepEqual(s.containers.map((c) => [c.name, c.running]), [['homeassistant', true], ['pihole', true], ['alt', false]])
+    // Abgelaufene Sitzung: neue Anmeldung ohne Code, weil das Gerät bekannt ist
+    box.st.expire = true; assert.equal((await n.read()).cpu, 9)
+    assert.equal(problems(s, 90, ['homeassistant', 'pihole']).size, 0)
+    box.st.stopped = true; box.st.hot = true; box.st.cpu = 95
+    assert.deepEqual([...problems(await n.read(), 70, ['homeassistant', 'pihole']).keys()], ['cpu', 'space:volume1', 'hot', 'c:pihole'])
+  } finally { box.close() }
+})

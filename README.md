@@ -1,6 +1,6 @@
 # TailDeck
 
-Bedient dein Tailscale-Netzwerk auf Handy und PC: verbinden, Geräte mit IP sehen, Personen einladen, Exit Node wählen.
+Bedient dein Tailscale-Netzwerk auf Handy und PC: verbinden, Geräte mit IP sehen, Personen einladen, Exit Node wählen, NAS überwachen.
 TailDeck ist kein Produkt von Tailscale. Die offizielle Tailscale-App stellt weiterhin die Verbindung her.
 
 - `android/`: App ab Android 12 mit Widgets
@@ -13,10 +13,16 @@ Windows warnt beim ersten Start vor einem unbekannten Herausgeber, weil die App 
 
 Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen Access Token von login.tailscale.com. Er bleibt verschlüsselt auf dem Gerät.
 
+## NAS überwachen
+
+TailDeck zeigt CPU, RAM, Netzwerk, Temperatur, Speicher und Container eines Synology-NAS und meldet Probleme. Auf dem NAS muss dafür nichts installiert werden.
+Nötig ist ein DSM-Konto aus der Gruppe «administrators», denn nur diese dürfen die Auslastung sehen. Das Passwort bleibt verschlüsselt auf dem Gerät, und TailDeck spricht mit dem NAS nur durch den Tailscale-Tunnel.
+Am Handy werden Widget und Meldungen etwa alle 15 Minuten aktualisiert, solange Tailscale verbunden ist.
+
 ## Neue Version veröffentlichen
 
 1. Nummer in `VERSION` erhöhen und auf `main` pushen
-2. Unter **Releases** einen neuen Release mit demselben Tag veröffentlichen, zum Beispiel `v1.3.0`
+2. Unter **Releases** einen neuen Release mit demselben Tag veröffentlichen, zum Beispiel `v1.4.0`
 
 GitHub testet und baut dann beide Apps und hängt sie an den Release. Nötig sind die Secrets `ANDROID_KEYSTORE` (Datei `release.jks` als Base64) und `ANDROID_KEYSTORE_PASSWORD`. Ohne denselben Schlüssel lehnt Android Updates ab.
 

@@ -20,6 +20,32 @@ class Store(context: Context) {
         get() = p.getString("token", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
         set(v) = p.edit { if (v == null) remove("token") else putString("token", Crypto.encrypt(v)) }
 
+    /** Mit Passwort, darum verschlüsselt wie der Zugangsschlüssel. */
+    var nas: NasLogin?
+        get() = p.getString("nas", null)?.let { runCatching { AppJson.decodeFromString<NasLogin>(Crypto.decrypt(it)) }.getOrNull() }
+        set(v) = p.edit { if (v == null) remove("nas") else putString("nas", Crypto.encrypt(AppJson.encodeToString(v))) }
+
+    var nasStatus: NasStatus?
+        get() = read("nasStatus", null)
+        set(v) = write("nasStatus", v)
+
+    /** Container, die zuletzt liefen. */
+    var nasRan: Set<String>
+        get() = read("nasRan", emptySet())
+        set(v) = write("nasRan", v)
+
+    var nasNotified: Set<String>
+        get() = read("nasNotified", emptySet())
+        set(v) = write("nasNotified", v)
+
+    var nasWarn: Boolean
+        get() = p.getBoolean("nasWarn", true)
+        set(v) = p.edit { putBoolean("nasWarn", v) }
+
+    var nasLimit: Int
+        get() = p.getInt("nasLimit", 90)
+        set(v) = p.edit { putInt("nasLimit", v) }
+
     /** Ablauf in Epoch-Millis, 0 = unbekannt. */
     var tokenExpires: Long
         get() = p.getLong("tokenExpires", 0)

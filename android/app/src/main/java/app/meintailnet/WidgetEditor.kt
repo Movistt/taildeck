@@ -81,11 +81,13 @@ import kotlinx.serialization.encodeToString
 enum class WidgetKind(val title: String, val receiver: Class<out WidgetReceiver>, val size: DpSize) {
     TOGGLE("Ein/Aus", ToggleWidgetReceiver::class.java, DpSize(160.dp, 72.dp)),
     LIST("Geräteliste", DevicesWidgetReceiver::class.java, DpSize(330.dp, 180.dp)),
+    NAS("NAS", NasWidgetReceiver::class.java, DpSize(330.dp, 120.dp)),
     DEVICE("Gerät", DeviceWidgetReceiver::class.java, DpSize(92.dp, 108.dp));
 
     fun widget(cfg: WidgetConfig): GlanceAppWidget = when (this) {
         TOGGLE -> ToggleWidget(cfg)
         LIST -> DevicesWidget(cfg)
+        NAS -> NasWidget(cfg)
         DEVICE -> DeviceWidget(cfg)
     }
 }

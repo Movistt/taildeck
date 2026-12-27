@@ -15,7 +15,8 @@ export function rate(v) {
 }
 export const bytes = (v) => rate(v).replace('/s', '')
 
-function niceMax(v) {
+function niceMax(v, max) {
+  if (max) return max
   const p = 10 ** Math.floor(Math.log10(Math.max(v, 1000)))
   return [1, 2, 4, 5, 10].map((m) => m * p).find((m) => m >= Math.max(v, 1000))
 }
@@ -30,10 +31,10 @@ function segments(points, gap) {
   return out
 }
 
-export function spark(points, key, color) {
+export function spark(points, key, color, top) {
   const root = svg('svg', { class: 'spark', viewBox: '0 0 200 38', preserveAspectRatio: 'none', 'aria-hidden': 'true' })
   if (points.length < 2) return root
-  const t0 = points[0].t, t1 = points.at(-1).t, max = Math.max(...points.map((p) => p[key]), 1)
+  const t0 = points[0].t, t1 = points.at(-1).t, max = top || Math.max(...points.map((p) => p[key]), 1)
   const xy = points.map((p) => `${((p.t - t0) / (t1 - t0) * 200).toFixed(1)},${(34 - p[key] / max * 28).toFixed(1)}`)
   root.append(
     svg('polygon', { points: `0,38 ${xy.join(' ')} 200,38`, fill: color, opacity: .1 }),
@@ -44,26 +45,26 @@ export function spark(points, key, color) {
 
 export const SERIES = [['rx', 'Empfangen', 'var(--s1)'], ['tx', 'Gesendet', 'var(--s2)']]
 const SPAN = { '5m': [5 * 60000, 15000], '1h': [3600000, 130000], '24h': [86400000, 21 * 60000] }
-let pointer = null
+const pointers = {}
 
-export function lineChart(points, range, now, width, height) {
+export function lineChart(points, range, now, width, height, { series = SERIES, format = rate, max: fixed, id = 'traffic', label: what = 'Verkehr', empty = 'Noch keine Messwerte. Sobald Tailscale verbunden ist, erscheint hier der Verkehr dieses PCs.' } = {}) {
   const [span, gap] = SPAN[range]
   const box = document.createElement('div')
   box.className = 'plot'
   if (points.length < 2) {
     box.innerHTML = '<div class="empty"></div>'
-    box.firstChild.textContent = 'Noch keine Messwerte. Sobald Tailscale verbunden ist, erscheint hier der Verkehr dieses PCs.'
+    box.firstChild.textContent = empty
     return box
   }
   const L = 70, R = 12, T = 10, B = 28, w = Math.max(width, 260), h = height
-  const max = niceMax(Math.max(...points.flatMap((p) => [p.rx, p.tx])))
+  const max = niceMax(Math.max(...points.flatMap((p) => series.map(([k]) => p[k]))), fixed)
   const x = (t) => L + (t - (now - span)) / span * (w - L - R)
   const y = (v) => h - B - v / max * (h - T - B)
   const time = (t) => new Date(t).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit', ...(range === '5m' && { second: '2-digit' }) })
-  const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': `Verkehr, zuletzt ${rate(points.at(-1).rx)} empfangen und ${rate(points.at(-1).tx)} gesendet` })
+  const root = svg('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img', 'aria-label': `${what}, zuletzt ${series.map(([k, n]) => `${n} ${format(points.at(-1)[k])}`).join(', ')}` })
   for (let i = 0; i <= 4; i++) {
     const v = max / 4 * i
-    const label = svg('text', { x: L - 12, y: y(v) + 4, 'text-anchor': 'end' }); label.textContent = rate(v)
+    const label = svg('text', { x: L - 12, y: y(v) + 4, 'text-anchor': 'end' }); label.textContent = format(v)
     root.append(svg('line', { x1: L, x2: w - R, y1: y(v), y2: y(v), stroke: 'var(--line)' }), label)
   }
   for (let i = 0; i <= 4; i++) {
@@ -71,7 +72,7 @@ export function lineChart(points, range, now, width, height) {
     const label = svg('text', { x: x(t), y: h - 6, 'text-anchor': i === 0 ? 'start' : i === 4 ? 'end' : 'middle' }); label.textContent = time(t)
     root.append(label)
   }
-  for (const [key, , color] of SERIES) {
+  for (const [key, , color] of series) {
     for (const part of segments(points, gap)) {
       const xy = part.map((p) => `${x(p.t).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ')
       root.append(
@@ -84,16 +85,16 @@ export function lineChart(points, range, now, width, height) {
   root.append(hair)
   const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true
   const show = (px) => {
-    pointer = px
+    pointers[id] = px
     if (px == null) { hair.setAttribute('visibility', 'hidden'); tip.hidden = true; return }
     const t = now - span + (px / box.clientWidth * w - L) / (w - L - R) * span
     const p = points.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a))
     hair.replaceChildren(
       svg('line', { x1: x(p.t), x2: x(p.t), y1: T, y2: h - B, stroke: 'var(--faint)' }),
-      ...SERIES.map(([k, , c]) => svg('circle', { cx: x(p.t), cy: y(p[k]), r: 5, fill: c, stroke: 'var(--card)', 'stroke-width': 2 })),
+      ...series.map(([k, , c]) => svg('circle', { cx: x(p.t), cy: y(p[k]), r: 5, fill: c, stroke: 'var(--card)', 'stroke-width': 2 })),
     )
     hair.setAttribute('visibility', 'visible')
-    tip.replaceChildren(...[[time(p.t)], ...SERIES.map(([k, n, c]) => [`${rate(p[k])} ${n.toLowerCase()}`, c])].map(([text, c]) => {
+    tip.replaceChildren(...[[time(p.t)], ...series.map(([k, n, c]) => [`${format(p[k])} ${n === n.toUpperCase() ? n : n.toLowerCase()}`, c])].map(([text, c]) => {
       const d = document.createElement('div')
       if (c) { const k = document.createElement('span'); k.className = 'key'; k.style.background = c; d.append(k) } else d.className = 'dim'
       d.append(text); return d
@@ -106,7 +107,7 @@ export function lineChart(points, range, now, width, height) {
   box.addEventListener('pointermove', (e) => show(e.clientX - box.getBoundingClientRect().left))
   box.addEventListener('pointerleave', () => show(null))
   box.append(root, tip)
-  if (pointer != null) requestAnimationFrame(() => box.isConnected && show(pointer))
+  if (pointers[id] != null) requestAnimationFrame(() => box.isConnected && pointers[id] != null && show(pointers[id]))
   return box
 }
 

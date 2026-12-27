@@ -6,10 +6,11 @@ const ts = require('./tailscale')
 const { Api, keyId, readToken } = require('./api')
 const { merge } = require('./model')
 const { Traffic } = require('./traffic')
+const { Nas, NasError, probe, problems } = require('./nas')
 const updates = require('./updates')
 
 // Nur in der Entwicklung: Tests ersetzen Tailscale und die Schnittstelle durch Attrappen.
-const dev = app.isPackaged ? {} : { cli: process.env.TAILDECK_CLI && JSON.parse(process.env.TAILDECK_CLI), api: process.env.TAILDECK_API, data: process.env.TAILDECK_DATA }
+const dev = app.isPackaged ? {} : { cli: process.env.TAILDECK_CLI && JSON.parse(process.env.TAILDECK_CLI), api: process.env.TAILDECK_API, nas: process.env.TAILDECK_NAS, data: process.env.TAILDECK_DATA }
 if (dev.data) app.setPath('userData', dev.data)
 if (!app.requestSingleInstanceLock()) app.exit(0)
 app.setAppUserModelId('app.taildeck.desktop')
@@ -41,6 +42,52 @@ const offline = new Map()
 
 const devices = () => merge(remote?.devices, local)
 
+// ---------- NAS
+const nas = { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Set(), run: 0 }
+
+/** Anmeldung nur durch den Tunnel: Adressen 100.64.0.0/10 gehören ohne Tailscale jemand anderem. */
+const inTunnel = (ip) => !!local?.on && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip || '')
+
+function nasClient() {
+  if (nas.client || !cfg.nas) return nas.client
+  try {
+    const secret = JSON.parse(safeStorage.decryptString(Buffer.from(cfg.nas.secret, 'base64')))
+    nas.client = new Nas({ base: cfg.nas.base, ...secret })
+  } catch { nas.error = 'Verbinde das NAS neu'; nas.blocked = true }
+  return nas.client
+}
+
+function resetNas() { nas.run++; Object.assign(nas, { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Set() }) }
+
+async function pollNas() {
+  if (!cfg.nas || nas.blocked) return
+  const ip = devices().find((d) => d.key === cfg.nas.key)?.ipv4
+  if (!dev.nas && !inTunnel(ip || cfg.nas.ip)) { nas.status = null; nas.error = local ? 'Schalte Tailscale ein, um das NAS zu sehen' : null; return }
+  const client = nasClient(), run = nas.run
+  if (!client) return
+  try {
+    const s = await client.read()
+    if (run !== nas.run) return
+    nas.status = s; nas.error = null
+    nas.history = nas.history.filter((x) => s.t - x.t < 3600000).concat({ t: s.t, cpu: s.cpu, ram: s.ram, rx: s.rx, tx: s.tx })
+    warnNas(s)
+  } catch (e) {
+    if (run !== nas.run) return
+    nas.error = e.message; nas.blocked = !!e.auth
+    if (e.auth) nas.status = null
+  }
+}
+
+/** Last zählt erst nach zwei Minuten, alles andere sofort. Gemeldet wird jedes Problem einmal, bis es vorbei ist. */
+function warnNas(s) {
+  const all = problems(s, cfg.nasLimit || 90, nas.ran || [])
+  nas.high = all.has('cpu') || all.has('ram') ? nas.high || s.t : 0
+  if (s.t - nas.high < 120000) { all.delete('cpu'); all.delete('ram') }
+  if (s.containers) nas.ran = [...new Set([...(nas.ran || []), ...s.containers.filter((c) => c.running).map((c) => c.name)])].filter((n) => s.containers.some((c) => c.name === n))
+  if (cfg.nasWarn !== false) for (const [k, text] of all) if (!nas.told.has(k)) new Notification({ title: cfg.nas.name, body: text }).show()
+  nas.told = new Set(all.keys())
+}
+
 function view() {
   const list = devices()
   return {
@@ -51,6 +98,7 @@ function view() {
     links: cfg.links, watched: cfg.watched, theme: cfg.theme, tray: cfg.tray,
     autostart: app.getLoginItemSettings().openAtLogin,
     series: { '5m': traffic.series('5m'), '1h': traffic.series('1h'), '24h': traffic.series('24h') },
+    nas: { connected: !!cfg.nas, key: cfg.nas?.key, name: cfg.nas?.name, status: nas.status, error: nas.error, blocked: nas.blocked, history: nas.history, warn: cfg.nasWarn !== false, limit: cfg.nasLimit || 90 },
     totals: traffic.totals, update: updates.state(), now: Date.now(),
   }
 }
@@ -96,10 +144,15 @@ function watch(now = Date.now()) {
 }
 
 function loop(fn, visible, hidden) {
+  let last = 0
   const tick = async () => {
-    await fn().catch(() => {})
-    push()
-    setTimeout(tick, win?.isVisible() ? visible : hidden)
+    // Im Hintergrund seltener, aber sofort wieder im Takt, sobald das Fenster erscheint.
+    if (win?.isVisible() || Date.now() - last >= hidden) {
+      await fn().catch(() => {})
+      last = Date.now()
+      push()
+    }
+    setTimeout(tick, visible)
   }
   tick()
 }
@@ -159,6 +212,26 @@ const actions = {
   theme({ theme }) { cfg.theme = ['light', 'system'].includes(theme) ? theme : 'dark'; nativeTheme.themeSource = cfg.theme; save() },
   tray({ on }) { cfg.tray = !!on; save() },
   autostart({ on }) { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }) },
+  async nasLogin({ key, port, user, password, otp }) {
+    const d = devices().find((x) => x.key === key)
+    if (!d?.ipv4) throw new Error('Wähle dein NAS aus')
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Der Port muss zwischen 1 und 65535 liegen')
+    if (!user || !password) throw new Error('Gib Benutzer und Passwort ein')
+    if (!dev.nas && !inTunnel(d.ipv4)) throw new Error('Schalte Tailscale zuerst ein')
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Dieser PC kann das Passwort nicht verschlüsselt speichern')
+    const { base } = dev.nas ? { base: dev.nas } : await probe(d.ipv4, port)
+    const client = new Nas({ base, user, password })
+    try { await client.login(otp || undefined) } catch (e) { if (e instanceof NasError && e.otp) return { otp: true, message: e.message }; throw e }
+    const s = await client.read()
+    resetNas()
+    const secret = safeStorage.encryptString(JSON.stringify({ user, password, device: client.cfg.device })).toString('base64')
+    cfg.nas = { key, ip: d.ipv4, name: d.name, base, secret }
+    Object.assign(nas, { client, status: s, history: [{ t: s.t, cpu: s.cpu, ram: s.ram, rx: s.rx, tx: s.tx }] })
+    warnNas(s); save()
+    return { otp: false }
+  },
+  nasLogout() { delete cfg.nas; resetNas(); save() },
+  nasWarn({ on, limit }) { if (on !== undefined) cfg.nasWarn = !!on; if (limit >= 50 && limit <= 99) cfg.nasLimit = Math.round(limit); save() },
   checkUpdate: () => updates.check(),
   update: () => updates.install(() => { quitting = true }),
 }
@@ -210,6 +283,7 @@ app.whenReady().then(() => {
   win.loadFile(asset('index.html'))
   loop(pollLocal, 4000, 30000)
   loop(pollRemote, 30000, 60000)
+  loop(pollNas, 5000, 60000)
   setInterval(save, 5 * 60 * 1000)
   updates.start(push)
 })
