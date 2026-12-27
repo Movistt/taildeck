@@ -73,6 +73,21 @@ class ScreenTest {
         assertEquals(NightMode.LIGHT, chosen)
     }
 
+    @Test fun pasteToken() {
+        var used: String? = null
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val clip = ctx.getSystemService(android.content.ClipboardManager::class.java)
+        show { AppScreen(UiState(false), object : Actions { override fun login(token: String) { used = token } }) }
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("", "tskey-auth-kABC-falsch"))
+        rule.onNodeWithText("Aus Zwischenablage einfügen").performClick()
+        rule.onNodeWithText("Das ist ein «Auth key»", substring = true).assertExists()
+        shot("falscher_schluessel")
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("", " tskey-api-kABC-richtig\n"))
+        rule.onNodeWithText("Aus Zwischenablage einfügen").performClick()
+        rule.onNodeWithText("Verbinden").performClick()
+        assertEquals("tskey-api-kABC-richtig", used)
+    }
+
     @Test fun setup() { show { AppScreen(UiState(false), object : Actions {}) }; shot("einrichten") }
 
     @Test fun details() { show { Column { DeviceDetails(nas, state, object : Actions {}) {} } }; shot("details") }

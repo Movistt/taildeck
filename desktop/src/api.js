@@ -50,4 +50,14 @@ class Api {
 /** tskey-api-<ID>-<Geheimnis> */
 const keyId = (token) => /^tskey-api-([^-]+)-.+/.exec(token)?.[1] ?? null
 
-module.exports = { Api, ApiError, keyId }
+/** Holt den Schlüssel aus eingefügtem Text und erklärt, wenn es die falsche Schlüsselart ist. */
+function readToken(raw) {
+  const text = String(raw || '').replace(/[\u200B-\u200D\u2060\uFEFF\r\n\t]/g, '')
+  const hit = /^tskey-api-([a-z0-9-]+)/i.exec(text.slice(text.toLowerCase().lastIndexOf('tskey-api-')))
+  if (hit) return { token: 'tskey-api-' + hit[1] }
+  if (/tskey-auth-/i.test(text)) return { error: 'Das ist ein «Auth key» zum Anmelden von Geräten. Erstelle weiter unten auf der Seite einen «API access token».' }
+  if (/tskey-client-/i.test(text)) return { error: 'Das ist ein OAuth-Schlüssel. Nötig ist ein «API access token».' }
+  return { error: 'Das ist nicht der ganze Schlüssel. Er beginnt mit tskey-api- und wird nur einmal direkt nach dem Erstellen angezeigt.' }
+}
+
+module.exports = { Api, ApiError, keyId, readToken }

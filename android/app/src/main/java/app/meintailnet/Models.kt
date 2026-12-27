@@ -107,3 +107,28 @@ fun agoLabel(value: String?, now: Instant = Instant.now()): String {
 /** tskey-api-<ID>-<Geheimnis> */
 fun keyIdOf(token: String): String? =
     token.removePrefix("tskey-api-").takeIf { it != token && '-' in it }?.substringBefore('-')
+
+private const val TOKEN = "tskey-api-"
+
+/**
+ * Holt den Schlüssel aus dem Text, auch wenn Leerzeichen, Anführungszeichen oder Sätze dabei sind.
+ * Im verdeckten Feld sieht man Reste nicht, darum zählt immer der zuletzt eingefügte Schlüssel.
+ */
+fun cleanToken(raw: String): String {
+    val text = raw.filterNot { it.isWhitespace() && it != ' ' || it in "\u200B\u200C\u200D\u2060\uFEFF" }
+    val at = text.lastIndexOf(TOKEN, ignoreCase = true)
+    if (at >= 0) return TOKEN + text.substring(at + TOKEN.length).takeWhile { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
+    return text.trim(' ', '"', '\'', '«', '»', '`')
+}
+
+/** Nur grob: Ob der Schlüssel gilt, entscheidet Tailscale. */
+fun isToken(value: String) = value.startsWith(TOKEN) && value.length >= TOKEN.length + 8
+
+/** Was an der Eingabe nicht stimmt, oder null, solange sie noch richtig werden kann. */
+fun tokenProblem(value: String): String? = when {
+    value.isEmpty() || value.startsWith(TOKEN) || TOKEN.startsWith(value) -> null
+    value.startsWith("tskey-auth-") -> "Das ist ein «Auth key» zum Anmelden von Geräten. Erstelle weiter unten auf der Seite einen «API access token»."
+    value.startsWith("tskey-client-") -> "Das ist ein OAuth-Schlüssel. Nötig ist ein «API access token»."
+    value.startsWith("tskey-") -> "Das ist eine andere Schlüsselart. Nötig ist ein «API access token»."
+    else -> "Das ist nicht der ganze Schlüssel. Er beginnt mit tskey-api- und wird nur einmal direkt nach dem Erstellen angezeigt."
+}

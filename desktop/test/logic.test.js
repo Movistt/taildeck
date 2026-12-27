@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const { parseStatus } = require('../src/tailscale')
 const { merge } = require('../src/model')
 const { Traffic } = require('../src/traffic')
-const { keyId } = require('../src/api')
+const { keyId, readToken } = require('../src/api')
 const { status } = require('./fakes')
 
 test('Status von Tailscale wird gelesen', () => {
@@ -50,4 +50,8 @@ test('Verkehr: Raten, Neustart der Zähler und Pausen', () => {
 test('Schlüssel-ID', () => {
   assert.equal(keyId('tskey-api-kABC-geheim'), 'kABC')
   assert.equal(keyId('tskey-client-x-y'), null)
+  assert.equal(readToken(' "tskey-api-kA-b"\n').token, 'tskey-api-kA-b')
+  assert.equal(readToken('resttskey-api-kA-btskey-api-kC-d').token, 'tskey-api-kC-d')
+  assert.match(readToken('tskey-auth-kA-b').error, /Auth key/)
+  assert.match(readToken('kA').error, /nicht der ganze/)
 })

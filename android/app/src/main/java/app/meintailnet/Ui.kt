@@ -1,5 +1,6 @@
 package app.meintailnet
 
+import android.content.ClipboardManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -71,6 +72,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -236,10 +238,10 @@ fun Setup(s: UiState, a: Actions) {
         Arrangement.spacedBy(16.dp),
     ) {
         Text("Mit deinem Tailscale-Konto verbinden", style = MaterialTheme.typography.headlineSmall)
-        Text("1. Öffne die Schlüsselseite und melde dich an.\n2. Tippe auf «Generate access token» und wähle 90 Tage.\n3. Kopiere den Schlüssel und füge ihn hier ein.")
+        Text("1. Öffne die Schlüsselseite und melde dich an.\n2. Scrolle zu «API access tokens», nicht «Auth keys».\n3. Tippe auf «Generate access token» und wähle 90 Tage.\n4. Kopiere den Schlüssel und füge ihn hier ein. Er beginnt mit tskey-api-.")
         FilledTonalButton({ a.open(KEYS_URL) }) { Text("Schlüsselseite öffnen") }
         TokenField(token) { token = it }
-        Button({ a.login(token) }, Modifier.fillMaxWidth(), enabled = token.startsWith("tskey-api-") && !s.busy) {
+        Button({ a.login(token) }, Modifier.fillMaxWidth(), enabled = isToken(token) && !s.busy) {
             Text(if (s.busy) "Wird geprüft…" else "Verbinden")
         }
         Text(
@@ -250,15 +252,23 @@ fun Setup(s: UiState, a: Actions) {
 }
 
 @Composable
-private fun TokenField(value: String, onChange: (String) -> Unit) = OutlinedTextField(
-    value, { onChange(it.trim()) }, Modifier.fillMaxWidth(), label = { Text("Zugangsschlüssel") },
-    placeholder = { Text("tskey-api-…") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-    isError = value.isNotEmpty() && !value.startsWith("tskey-api-"),
-    supportingText = { if (value.isNotEmpty() && !value.startsWith("tskey-api-")) Text("Muss mit tskey-api- beginnen") },
-)
+private fun TokenField(value: String, onChange: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val problem = tokenProblem(value)
+    Column {
+        OutlinedTextField(
+            value, { onChange(cleanToken(it)) }, Modifier.fillMaxWidth(), label = { Text("Zugangsschlüssel") },
+            placeholder = { Text("tskey-api-…") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            isError = problem != null, supportingText = problem?.let { { Text(it) } },
+        )
+        TextButton({
+            val clip = ctx.getSystemService(ClipboardManager::class.java).primaryClip
+            onChange(cleanToken(clip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()))
+        }) { Text("Aus Zwischenablage einfügen") }
+    }
+}
 
-/** Wie ein Kalenderblatt: links gross, wie viele Geräte online sind, rechts die eigene Verbindung. */
 @Composable
 private fun Status(s: UiState, a: Actions) {
     val on = s.pending ?: s.vpn.on
@@ -681,7 +691,7 @@ private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            if (edit) TextButton({ a.login(token); onClose() }, enabled = token.startsWith("tskey-api-")) { Text("Speichern") }
+            if (edit) TextButton({ a.login(token); onClose() }, enabled = isToken(token)) { Text("Speichern") }
         },
         dismissButton = { TextButton(onClose) { Text("Schliessen") } },
     )

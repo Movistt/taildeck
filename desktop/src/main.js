@@ -3,7 +3,7 @@ const { app, BrowserWindow, Menu, Notification, Tray, clipboard, ipcMain, native
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('./tailscale')
-const { Api, keyId } = require('./api')
+const { Api, keyId, readToken } = require('./api')
 const { merge } = require('./model')
 const { Traffic } = require('./traffic')
 const updates = require('./updates')
@@ -123,8 +123,9 @@ const actions = {
     await ts.exitNode(cli(), ip, lan); await pollLocal()
   },
   async refresh() { await Promise.all([pollLocal(), pollRemote()]) },
-  async login({ token: t }) {
-    if (!/^tskey-api-\S+$/.test(t || '')) throw new Error('Der Schlüssel muss mit tskey-api- beginnen')
+  async login({ token: raw }) {
+    const { token: t, error } = readToken(raw)
+    if (error) throw new Error(error)
     if (!safeStorage.isEncryptionAvailable()) throw new Error('Dieser PC kann den Schlüssel nicht verschlüsselt speichern')
     const a = api(t)
     await a.devices()

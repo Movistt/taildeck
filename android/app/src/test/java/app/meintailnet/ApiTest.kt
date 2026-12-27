@@ -56,6 +56,15 @@ class ApiTest {
         }
     }
 
+    @Test fun tokens() {
+        val ok = "tskey-api-kABC123CNTRL-geheim9"
+        for (raw in listOf(ok, "  $ok\n", "\"$ok\"", "Dein Schlüssel: $ok bitte aufbewahren", "\u200B$ok", "Tskey-Api-kABC123CNTRL-geheim9", "rest$ok", "tskey-api-kALT-alt$ok", "$ok$ok", "tskey-auth-kA-b$ok")) assertEquals(ok, cleanToken(raw))
+        assertTrue(isToken(ok)); assertFalse(isToken("tskey-api-")); assertFalse(isToken("tskey-auth-kA-b"))
+        for (part in listOf("", "t", "tskey-", "tskey-api-kA")) assertNull(tokenProblem(part))
+        assertTrue("Auth key" in tokenProblem("tskey-auth-kA-b")!!); assertTrue("OAuth" in tokenProblem("tskey-client-kA-b")!!)
+        assertTrue("nicht der ganze" in tokenProblem("kABC123CNTRL")!!)
+    }
+
     @Test fun updates() {
         assertTrue(isNewer("v1.10.0", "1.9.3")); assertTrue(isNewer("v1.2.0", "1.1"))
         assertFalse(isNewer("v1.2.0", "1.2.0")); assertFalse(isNewer("v1.1.9", "1.2.0")); assertFalse(isNewer("beta", "1.2.0"))

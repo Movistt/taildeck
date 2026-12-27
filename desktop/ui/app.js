@@ -321,7 +321,7 @@ function inputBox(title, fields, label, run, extra) {
 }
 const tokenBox = () => inputBox('Zugangsschlüssel', [{ label: 'Schlüssel', type: 'password', placeholder: 'tskey-api-…' }], 'Speichern',
   async ([t]) => { const r = await window.deck.act('login', { token: t }); if (r.error) return r.error; toast('Schlüssel gespeichert') },
-  h('div', { class: 'stack' }, h('p', { class: 'dim' }, 'Öffne die Schlüsselseite, klicke auf «Generate access token», wähle 90 Tage und füge den Schlüssel hier ein.'), h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => act('open', { url: 'https://login.tailscale.com/admin/settings/keys' }) }, 'Schlüsselseite öffnen'))))
+  h('div', { class: 'stack' }, h('p', { class: 'dim' }, 'Öffne die Schlüsselseite, scrolle zu «API access tokens» (nicht «Auth keys»), klicke auf «Generate access token», wähle 90 Tage und füge den Schlüssel hier ein.'), h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => act('open', { url: 'https://login.tailscale.com/admin/settings/keys' }) }, 'Schlüsselseite öffnen'))))
 const renameBox = (d) => inputBox('Gerät umbenennen', [{ label: 'Kleinbuchstaben, Zahlen und Bindestriche', value: d.name }], 'Speichern',
   async ([n]) => { if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(n)) return 'Dieser Name ist nicht erlaubt'; const r = await window.deck.act('rename', { id: d.apiId, name: n }); if (r.error) return r.error; toast(`Umbenannt in ${n}`) })
 const linkBox = (d, links) => inputBox('Dienst hinzufügen', [{ label: 'Name', placeholder: 'NAS-Oberfläche' }, { label: 'Adresse mit Port', value: `http://${d.ipv4 || d.name}:` }], 'Speichern',
