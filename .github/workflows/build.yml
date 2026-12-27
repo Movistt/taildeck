@@ -1,7 +1,7 @@
 name: Bauen
 
-# Jeder Push wird getestet. Ein Release mit einem Tag wie v1.3.0 bekommt zusätzlich die fertigen Apps
-# angehängt, daraus aktualisieren sich beide selbst.
+# Jeder Push wird getestet. Steht in VERSION eine Nummer, die es noch nicht als Release gibt, wird sie nach
+# bestandenen Tests veröffentlicht. Daraus aktualisieren sich beide Apps selbst.
 on:
   push:
     branches: [main]
@@ -12,7 +12,28 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          TAG="v$(cat VERSION)"; RELEASE=false
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$TAG" = "$GITHUB_REF_NAME" || { echo "::error::Tag und VERSION stimmen nicht überein"; exit 1; }
+            RELEASE=true
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            FOUND=$(git ls-remote --tags origin "refs/tags/$TAG")
+            [ -n "$FOUND" ] || RELEASE=true
+          fi
+          echo "$TAG veröffentlichen: $RELEASE"
+          printf 'tag=%s\nrelease=%s\n' "$TAG" "$RELEASE" >> "$GITHUB_OUTPUT"
+
   android:
+    needs: version
     runs-on: ubuntu-latest
     env:
       KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
@@ -27,23 +48,19 @@ jobs:
         working-directory: android
         run: gradle :app:testDebugUnitTest --console=plain
       - name: Signierte APK bauen
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: needs.version.outputs.release == 'true'
         working-directory: android
         run: |
-          test "v$(cat ../VERSION)" = "$GITHUB_REF_NAME" || { echo "::error::Tag und VERSION stimmen nicht überein"; exit 1; }
           mkdir -p ../out
-          if [ -z "$KEYSTORE" ]; then
-            echo "::warning::Die Secrets ANDROID_KEYSTORE und ANDROID_KEYSTORE_PASSWORD fehlen. Die APK muss von Hand zum Release."
-            exit 0
-          fi
+          test -n "$KEYSTORE" || { echo "::error::Die Secrets ANDROID_KEYSTORE und ANDROID_KEYSTORE_PASSWORD fehlen"; exit 1; }
           printf '%s' "$KEYSTORE" | base64 -d > release.jks
           printf 'file=release.jks\nalias=app\npassword=%s\n' "$KEYSTORE_PASSWORD" > keystore.properties
           gradle :app:assembleRelease --console=plain
           rm release.jks keystore.properties
           cp app/build/outputs/apk/release/app-release.apk "../out/TailDeck-$(cat ../VERSION).apk"
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
-        with: { name: android, path: out/*, if-no-files-found: ignore }
+        if: needs.version.outputs.release == 'true'
+        with: { name: android, path: out/*, if-no-files-found: error }
 
   desktop:
     strategy:
@@ -81,21 +98,28 @@ jobs:
             desktop/dist/latest*.yml
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, desktop]
+    if: needs.version.outputs.release == 'true'
+    needs: [version, android, desktop]
     runs-on: ubuntu-latest
+    concurrency: release
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
-      - name: Dateien an den Release hängen
+      - name: Release veröffentlichen
         run: |
           ls -R out
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "TailDeck ${GITHUB_REF_NAME#v}" --generate-notes
-          # Die latest-Dateien kommen zuletzt: Erst sie melden den PC-Apps die neue Version.
-          find out -type f ! -name '*.png' ! -name 'latest*' -exec gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber {} +
-          gh release upload "$GITHUB_REF_NAME" out/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
+          for f in out/*.apk out/*.exe out/*.AppImage out/latest.yml out/latest-linux.yml; do
+            test -f "$f" || { echo "::error::Es fehlt $f"; exit 1; }
+          done
+          # Bis alle Dateien da sind, bleibt der Release ein Entwurf. So findet keine App ein halbes Update.
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "TailDeck ${TAG#v}" --generate-notes
+          find out -type f ! -name '*.png' ! -name 'latest*' -exec gh release upload "$TAG" --clobber {} +
+          gh release upload "$TAG" out/latest*.yml --clobber
+          gh release edit "$TAG" --draft=false --latest
