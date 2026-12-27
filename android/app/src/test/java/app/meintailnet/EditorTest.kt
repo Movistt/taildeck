@@ -44,6 +44,9 @@ class EditorTest {
     @get:Rule val rule = createComposeRule()
     private val app get() = RuntimeEnvironment.getApplication() as App
 
+    /** Die Vorschau entsteht in einem anderen Thread. */
+    private fun settle() = repeat(40) { Thread.sleep(100); shadowOf(Looper.getMainLooper()).idle(); rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+
     @Test fun device() {
         app.repo.devices.value = listOf(NAS)
         var saved: WidgetConfig? = null
@@ -53,12 +56,12 @@ class EditorTest {
         }
         rule.onNodeWithText("Auf den Startbildschirm").assertIsNotEnabled()
         rule.onNodeWithText("nas").performClick()
-        rule.waitForIdle()
+        settle()
         rule.onRoot().captureRoboImage("build/shots/editor_geraet.png")
         rule.onNodeWithText("Nur Tailscale einschalten").performScrollTo().performClick()
         rule.onNodeWithText("NAS-Oberfläche öffnen").performScrollTo().performClick()
         rule.onNodeWithText("Durchsichtig").performScrollTo().performClick()
-        rule.waitForIdle()
+        settle()
         rule.onRoot().captureRoboImage("build/shots/editor_design.png")
         rule.onNodeWithText("Auf den Startbildschirm").performClick()
         assertEquals(WidgetConfig(Base.BLACK, 40, false, device = "n1", tap = "http://100.101.10.1:5000"), saved)
@@ -68,7 +71,7 @@ class EditorTest {
         app.repo.hasToken.value = true; app.repo.devices.value = listOf(NAS)
         rule.setContent { AppTheme(true) { WidgetEditor(WidgetKind.LIST, WidgetConfig(), listOf(NAS), emptyMap(), false, null, {}) {} } }
         rule.onNodeWithText("Nur Liste").performClick()
-        rule.waitForIdle()
+        settle()
         rule.onRoot().captureRoboImage("build/shots/editor_liste.png")
     }
 }

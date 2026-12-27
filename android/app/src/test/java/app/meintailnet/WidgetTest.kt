@@ -86,12 +86,19 @@ class WidgetTest {
             assertTrue(p.matches(c))
             assertTrue("Mein NAS" in texts(render(DeviceWidget(c), "design_${p.name}_geraet", 92, 108)))
             assertTrue("100.127.210.113" in texts(render(DevicesWidget(c), "design_${p.name}_liste", 330, 130)))
-            render(ToggleWidget(c), "design_${p.name}_schalter", 160, 72)
+            render(ToggleWidget(c), "design_${p.name}_schalter", 160, 72).let { assertRound(it) }
         }
         // Ohne Fläche bleibt der Hintergrund ganz frei, durchsichtig heisst halb deckend.
         fun corner(name: String) = android.graphics.BitmapFactory.decodeFile("build/shots/$name.png").let { android.graphics.Color.alpha(it.getPixel(it.width / 2, 6)) }
         assertEquals(0, corner("design_BARE_schalter")); assertEquals(255, corner("design_BLACK_schalter"))
         assertEquals(102, corner("design_CLEAR_schalter"))
+    }
+
+    /** Das Testbild zeigt runde Ecken nicht, darum wird der Zuschnitt selbst geprüft. */
+    private fun assertRound(v: View) {
+        fun all(x: View): List<View> = listOf(x) + if (x is android.view.ViewGroup) (0 until x.childCount).flatMap { all(x.getChildAt(it)) } else emptyList()
+        val radius = all(v).filter { it.clipToOutline }.map { android.graphics.Outline().also { o -> it.outlineProvider.getOutline(it, o) }.radius }
+        assertTrue("$radius", radius.any { kotlin.math.abs(it - 28 * v.resources.displayMetrics.density) < 1 })
     }
 
     @Test fun ownImage() {
