@@ -15,9 +15,9 @@ Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen
 
 ## NAS überwachen
 
-TailDeck zeigt CPU, RAM, Netzwerk, Temperatur, Speicher und Container eines Synology-NAS und meldet Probleme. Auf dem NAS muss dafür nichts installiert werden.
+TailDeck zeigt CPU, RAM, Netzwerk, Festplatten, Speicher und Container eines Synology-NAS und meldet Probleme. Container lassen sich starten und stoppen, das NAS neu starten und herunterfahren. Auf dem NAS muss dafür nichts installiert werden.
 Nötig ist ein DSM-Konto aus der Gruppe «administrators», denn nur diese dürfen die Auslastung sehen. Das Passwort bleibt verschlüsselt auf dem Gerät, und TailDeck spricht mit dem NAS nur durch den Tailscale-Tunnel.
-Das Widget am Handy erneuert sich alle 5 Sekunden, solange der Bildschirm an ist und Tailscale verbunden. Auf Probleme prüft das Handy etwa alle 15 Minuten.
+Das Widget am Handy erneuert sich alle 5 Sekunden, solange der Bildschirm an ist und Tailscale verbunden. Mit dem Widget meldet das Handy Probleme sofort, sonst prüft es etwa alle 15 Minuten.
 
 ## Neue Version veröffentlichen
 

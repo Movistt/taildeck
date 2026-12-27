@@ -180,7 +180,7 @@ class NasMonitorTest {
         idle(1_000)
         assertEquals(9, app.nas.state.value.status?.cpu)
         val texts = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications.map { it.extras.getCharSequence("android.text").toString() }
-        assertEquals(listOf("CPU 9%   RAM 24%   40 °C"), texts)
+        assertEquals(listOf("CPU 9%   RAM 24%   61 °C"), texts)
         // use() leert den Verlauf, sonst gälte die Messung in der Testzeit noch als frisch.
         val before = dsm.paths.size
         app.nas.use(login); idle(12_000)
@@ -195,5 +195,29 @@ class NasMonitorTest {
         assertTrue(shadowOf(c.get()).isStoppedBySelf)
         c.destroy(); assertFalse(LiveService.running)
         dsm.server.shutdown()
+    }
+
+    @Test fun liveWarnings() {
+        val busy = NasStatus(cpu = 95)
+        assertEquals("kurze Spitze", 0, app.nas.newProblems(busy, true, 1_000_000).size)
+        assertEquals(0, app.nas.newProblems(busy, true, 1_060_000).size)
+        assertEquals(1, app.nas.newProblems(busy, true, 1_125_000).size); assertEquals(0, app.nas.newProblems(busy, true, 1_130_000).size)
+        // Kurz darunter und wieder darüber meldet nicht erneut
+        app.nas.newProblems(NasStatus(), true, 1_135_000); assertEquals(0, app.nas.newProblems(busy, true, 1_300_000).size)
+        val sick = NasStatus(disks = listOf(NasDisk("Laufwerk 1", trouble = "DSM meldet «crashed»")))
+        assertEquals("sofort", 1, app.nas.newProblems(sick, true, 1_310_000).size)
+    }
+
+    @Test fun controlFromApp() = kotlinx.coroutines.runBlocking {
+        val dsm = FakeDsm(); dsm.server.start()
+        app.nas.route = { it.openConnection(java.net.Proxy.NO_PROXY) }
+        app.nas.use(NasLogin("n1", "nas", "http://${dsm.server.hostName}:${dsm.server.port}", "admin", "geh&eim ", "g1"))
+        app.nas.newProblems(app.nas.poll()!!)
+        assertNull(app.nas.container("pihole", ContainerCommand.STOP))
+        assertEquals("selbst gestoppt meldet nicht", 0, app.nas.newProblems(app.nas.state.value.status!!).size)
+        assertTrue(app.nas.state.value.working.isEmpty())
+        assertNull(app.nas.power(restart = true)); assertEquals("reboot", dsm.power)
+        dsm.server.shutdown(); app.nas.poll()
+        assertNull(app.nas.state.value.error); assertTrue("startet neu" in app.nas.state.value.power!!)
     }
 }

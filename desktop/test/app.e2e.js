@@ -59,7 +59,10 @@ const { server, dsm } = require('./fakes')
     await w.getByText('Dienst hinzufügen').click(); await w.getByLabel('Name', { exact: true }).fill('NAS-Oberfläche'); await w.getByLabel('Adresse mit Port').fill('javascript:alert(1)')
     await w.getByRole('button', { name: 'Speichern' }).click(); await w.getByText('Die Adresse muss mit').waitFor()
     await w.getByLabel('Adresse mit Port').fill('http://100.101.10.1:5000'); await w.getByRole('button', { name: 'Speichern' }).click()
-    await w.locator('nav').getByText('NAS-Oberfläche').waitFor(); await w.waitForTimeout(300); await shot('geraet')
+    await w.locator('nav').getByText('NAS-Oberfläche').waitFor(); await w.waitForTimeout(300)
+    const never = w.getByRole('switch', { name: /Immer angemeldet/ }); assert.equal(await never.getAttribute('aria-checked'), 'false'); await shot('geraet')
+    await never.click(); await w.getByText('nas bleibt angemeldet').waitFor(); assert.equal(await never.getAttribute('aria-checked'), 'true')
+    assert.deepEqual(web.calls.findLast((c) => c.path.endsWith('/key')).body, { keyExpiryDisabled: true })
     await w.keyboard.press('Escape')
 
     // Exit Node
@@ -86,12 +89,19 @@ const { server, dsm } = require('./fakes')
     await w.getByText('Benutzer oder Passwort stimmt nicht').waitFor(); await shot('nas-anmelden')
     await w.getByLabel('Passwort').fill('geh&eim '); await w.getByRole('button', { name: 'Verbinden', exact: true }).click()
     await w.getByLabel('Code aus der Authenticator-App').fill('123456'); await w.getByRole('button', { name: 'Verbinden', exact: true }).click()
-    await w.getByText('40 °C').waitFor(); await w.getByText('homeassistant').waitFor()
+    await w.getByText('wärmste Platte').waitFor(); await w.getByText('homeassistant').waitFor()
     assert.ok(!/geh&eim|gerät1/.test(fs.readFileSync(path.join(dir, 'data', 'taildeck.json'), 'utf8')))
     assert.ok(box.calls.every((c) => !/passwd|otp_code/.test(c.url)), 'Passwort darf nicht in der Adresse stehen')
     box.st.expire = true; box.st.stopped = true
     await w.waitForTimeout(16500); assert.equal(await w.getByRole('row', { name: /pihole/ }).getByText('Gestoppt').count(), 1)
-    await shot('nas'); await w.getByRole('button', { name: '80%' }).click(); await w.waitForTimeout(300)
+    await shot('nas')
+    // Container starten und stoppen, NAS neu starten
+    const pi = w.getByRole('row', { name: /pihole/ })
+    await pi.getByRole('button', { name: 'Starten' }).click(); await pi.getByText('Läuft').waitFor(); assert.equal(box.st.stopped, false)
+    await pi.getByRole('button', { name: 'Stoppen' }).click(); await w.locator('#modal').getByRole('button', { name: 'Stoppen' }).click(); await pi.getByText('Gestoppt').waitFor(); assert.equal(box.st.stopped, true)
+    await w.getByRole('button', { name: 'NAS neu starten' }).click(); await w.waitForTimeout(200); assert.equal(box.st.power, undefined)
+    await shot('nas-unten'); await w.locator('#modal').getByRole('button', { name: 'Neu starten' }).click(); await w.getByText('Das NAS startet neu. Das dauert').waitFor(); assert.equal(box.st.power, 'reboot')
+    await w.getByRole('button', { name: '80%' }).click(); await w.waitForTimeout(300)
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'data', 'taildeck.json'))).nasLimit, 80)
     // Verweigert DSM die Anmeldung, hört TailDeck auf zu fragen, sonst sperrt DSM die Adresse
     box.st.admin = false; await w.getByText('Gruppe «administrators»').waitFor(); const asked = box.calls.length

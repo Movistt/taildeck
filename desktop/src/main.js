@@ -43,7 +43,7 @@ const offline = new Map()
 const devices = () => merge(remote?.devices, local)
 
 // ---------- NAS
-const nas = { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Set(), run: 0 }
+const nas = { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Map(), run: 0, power: null }
 
 /** Anmeldung nur durch den Tunnel: Adressen 100.64.0.0/10 gehören ohne Tailscale jemand anderem. */
 const inTunnel = (ip) => !!local?.on && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip || '')
@@ -57,7 +57,14 @@ function nasClient() {
   return nas.client
 }
 
-function resetNas() { nas.run++; Object.assign(nas, { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Set() }) }
+function resetNas() { nas.run++; Object.assign(nas, { client: null, status: null, error: null, blocked: false, history: [], high: 0, ran: null, told: new Map(), power: null }) }
+
+function nasReady() {
+  const ip = devices().find((d) => d.key === cfg.nas?.key)?.ipv4
+  if (!cfg.nas || nas.blocked || !nasClient()) throw new Error('Verbinde zuerst das NAS')
+  if (!dev.nas && !inTunnel(ip || cfg.nas.ip)) throw new Error('Schalte Tailscale zuerst ein')
+  return nas.client
+}
 
 async function pollNas() {
   if (!cfg.nas || nas.blocked) return
@@ -69,11 +76,16 @@ async function pollNas() {
     const s = await client.read()
     if (run !== nas.run) return
     nas.status = s; nas.error = null
+    // Kurz nach dem Befehl antwortet das NAS noch.
+    if (nas.power && s.t - nas.power.t > 90000) nas.power = null
     nas.history = nas.history.filter((x) => s.t - x.t < 3600000).concat({ t: s.t, cpu: s.cpu, ram: s.ram, rx: s.rx, tx: s.tx })
-    warnNas(s)
+    // Beim Herunterfahren stoppt das NAS seine Container, das ist kein Problem.
+    if (!nas.power) warnNas(s)
   } catch (e) {
     if (run !== nas.run) return
-    nas.error = e.message; nas.blocked = !!e.auth
+    if (e.auth) nas.power = null
+    nas.error = nas.power ? null : e.message; nas.blocked = !!e.auth
+    if (nas.power && Date.now() - nas.power.t > 600000) nas.power = null
     if (e.auth) nas.status = null
   }
 }
@@ -85,7 +97,9 @@ function warnNas(s) {
   if (s.t - nas.high < 120000) { all.delete('cpu'); all.delete('ram') }
   if (s.containers) nas.ran = [...new Set([...(nas.ran || []), ...s.containers.filter((c) => c.running).map((c) => c.name)])].filter((n) => s.containers.some((c) => c.name === n))
   if (cfg.nasWarn !== false) for (const [k, text] of all) if (!nas.told.has(k)) new Notification({ title: cfg.nas.name, body: text }).show()
-  nas.told = new Set(all.keys())
+  // Schwankt ein Wert um die Grenze, soll nicht jedes Mal eine Meldung kommen.
+  for (const k of all.keys()) nas.told.set(k, s.t)
+  for (const [k, t] of nas.told) if (!all.has(k) && (k.startsWith('c:') || s.t - t > 600000)) nas.told.delete(k)
 }
 
 function view() {
@@ -95,10 +109,10 @@ function view() {
     on: !!local?.on, needsLogin: !!local?.needsLogin, pending, me: local?.me || null, self: local?.self || null,
     devices: list, users: remote?.users || [], invites: remote?.invites || [],
     hasToken: !!cfg.token, expires: cfg.expires, error: localError || apiError,
-    links: cfg.links, watched: cfg.watched, theme: cfg.theme, tray: cfg.tray,
+    links: cfg.links, watched: cfg.watched, theme: cfg.theme, tray: cfg.tray, newWarn: cfg.newWarn !== false,
     autostart: app.getLoginItemSettings().openAtLogin,
     series: { '5m': traffic.series('5m'), '1h': traffic.series('1h'), '24h': traffic.series('24h') },
-    nas: { connected: !!cfg.nas, key: cfg.nas?.key, name: cfg.nas?.name, status: nas.status, error: nas.error, blocked: nas.blocked, history: nas.history, warn: cfg.nasWarn !== false, limit: cfg.nasLimit || 90 },
+    nas: { connected: !!cfg.nas, key: cfg.nas?.key, name: cfg.nas?.name, status: nas.status, error: nas.error, power: nas.power?.what || null, blocked: nas.blocked, history: nas.history, warn: cfg.nasWarn !== false, limit: cfg.nasLimit || 90 },
     totals: traffic.totals, update: updates.state(), now: Date.now(),
   }
 }
@@ -126,7 +140,7 @@ async function pollRemote() {
     const [users, invites] = await Promise.allSettled([a.users(), a.invites()])
     remote = { devices: devs, users: users.value ?? remote?.users ?? [], invites: invites.value ?? remote?.invites ?? [] }
     apiError = users.reason?.message ?? invites.reason?.message ?? null
-    watch()
+    watch(); watchNew(); watchExpiry()
   } catch (e) { apiError = e.message }
 }
 
@@ -141,6 +155,32 @@ function watch(now = Date.now()) {
     }
     offline.set(d.key, seen)
   }
+}
+
+const tell = (title, body) => new Notification({ title, body }).show()
+
+/** Neue Geräte und Personen. Beim ersten Mal wird nur gemerkt, wer schon da ist. */
+function watchNew() {
+  const seen = (what, list, id, title, body) => {
+    const known = cfg['known' + what]
+    if (known && cfg.newWarn !== false) for (const x of list) if (!known.includes(id(x))) tell(title(x), body(x))
+    if (list.length && (!known || list.some((x) => !known.includes(id(x))))) { cfg['known' + what] = [...new Set([...(known || []), ...list.map(id)])]; save() }
+  }
+  seen('Devices', remote.devices, (d) => d.nodeId || d.id, (d) => `Neues Gerät: ${(d.name || d.hostname || '').split('.')[0]}`, (d) => d.authorized === false ? 'Es wartet auf deine Freigabe.' : `Gehört zu ${d.user || 'unbekannt'}.`)
+  seen('Users', remote.users, (u) => u.id, (u) => `Neue Person: ${u.displayName || u.loginName}`, (u) => u.status === 'needs-approval' ? 'Sie wartet auf deine Freigabe.' : 'Sie ist jetzt in deinem Netzwerk.')
+}
+
+/** Warnt 14 Tage und 2 Tage bevor Tailscale ein Gerät abmeldet. Lange nicht benutzte Geräte zählen nicht. */
+function watchExpiry(now = Date.now()) {
+  const told = cfg.expiryTold || {}, next = {}
+  for (const d of devices()) {
+    if (!d.expires || d.external || (!d.online && now - (Date.parse(d.lastSeen) || 0) > 30 * 86400000)) continue
+    const days = Math.floor((d.expires - now) / 86400000), stage = days < 2 ? 2 : days < 14 ? 14 : 0
+    if (!stage) continue
+    if (!(told[d.key] <= stage)) tell(days < 0 ? `${d.name} wurde abgemeldet` : `${d.name} wird ${days === 0 ? 'heute' : days === 1 ? 'morgen' : `in ${days} Tagen`} abgemeldet`, days < 0 ? 'Melde es in der Tailscale-App neu an.' : 'Schalte den Ablauf in den Gerätedetails aus oder melde es neu an.')
+    next[d.key] = Math.min(stage, told[d.key] ?? stage)
+  }
+  if (JSON.stringify(next) !== JSON.stringify(told)) { cfg.expiryTold = next; save() }
 }
 
 function loop(fn, visible, hidden) {
@@ -197,6 +237,7 @@ const actions = {
   removeUser: remoteChange((a, { id }) => a.user(id, 'delete')),
   rename: remoteChange((a, { id, name }) => a.rename(id, name)),
   authorize: remoteChange((a, { id }) => a.authorize(id)),
+  expiry: remoteChange((a, { id, off }) => a.expiry(id, !!off)),
   removeDevice: remoteChange((a, { id }) => a.removeDevice(id)),
   copy: ({ text }) => clipboard.writeText(String(text)),
   open({ url }) {
@@ -230,6 +271,17 @@ const actions = {
     warnNas(s); save()
     return { otp: false }
   },
+  async nasContainer({ name, what }) {
+    if (!nas.status?.containers?.some((c) => c.name === name)) throw new Error('Diesen Container gibt es nicht mehr')
+    // Selbst gestoppt ist kein Problem, darum keine Meldung.
+    if (what !== 'start') nas.ran = (nas.ran || []).filter((n) => n !== name)
+    await nasReady().container(name, what); await pollNas()
+  },
+  async nasPower({ what }) {
+    await nasReady().power(what)
+    nas.power = { what, t: Date.now() }; nas.ran = []
+  },
+  newWarn({ on }) { cfg.newWarn = !!on; save() },
   nasLogout() { delete cfg.nas; resetNas(); save() },
   nasWarn({ on, limit }) { if (on !== undefined) cfg.nasWarn = !!on; if (limit >= 50 && limit <= 99) cfg.nasLimit = Math.round(limit); save() },
   checkUpdate: () => updates.check(),

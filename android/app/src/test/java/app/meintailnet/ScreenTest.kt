@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -67,7 +68,8 @@ class ScreenTest {
 
     private val nasState = NasState(
         true, "n1", "nas", NasStatus(System.currentTimeMillis(), "DS918+", 40, false, 12, 24, 4294967296, 2109549, 45097, listOf(NasSpace("volume1", 70)),
-            listOf(NasContainer("homeassistant", true, 1.2, 412106688), NasContainer("pihole", true, 0.0, 21106688), NasContainer("alt", false))),
+            listOf(NasContainer("homeassistant", true, 1.2, 412106688), NasContainer("pihole", true, 0.0, 21106688), NasContainer("alt", false)),
+            listOf(NasDisk("Laufwerk 1", "WD80EFAX", 36), NasDisk("Laufwerk 2", "WD80EFAX", 38, trouble = "Zu viele defekte Sektoren"))),
         (60 downTo 0).filter { it !in 30..36 }.map { i -> NasSample(System.currentTimeMillis() - i * 4000L, 12 + (i * 7) % 23, 24 + i % 3, 2_100_000L + (i * 7919L % 13) * 90_000, 400_000L + (i * 31L % 7) * 60_000) },
     )
 
@@ -78,13 +80,36 @@ class ScreenTest {
 
     @Test fun nas() {
         show { AppScreen(state.copy(nas = nasState), once, startTab = 2) }
-        rule.onNodeWithText("40 °C").assertExists(); rule.onNodeWithText("12%").assertExists(); rule.onNodeWithText("24%").assertExists()
+        rule.onAllNodesWithText("38 °C").onFirst().assertExists(); rule.onNodeWithText("12%").assertExists(); rule.onNodeWithText("24%").assertExists()
         assertEquals(true, polls > 0)
         shot("nas")
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onLast().performScrollToIndex(3)
+        rule.onNodeWithText("Zu viele defekte Sektoren").assertExists(); shot("nas_mitte")
         rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onLast().performScrollToIndex(4)
         rule.onNodeWithText("Gestoppt").assertExists()
         rule.onNodeWithText("homeassistant").assertExists()
         shot("nas_unten")
+    }
+
+    @Test fun nasContainer() {
+        var sent = ""
+        show { AppScreen(state.copy(nas = nasState), object : Actions {
+            override suspend fun pollNas() = kotlinx.coroutines.awaitCancellation()
+            override fun container(name: String, what: ContainerCommand) { sent = "$name $what" }
+        }, startTab = 2) }
+        rule.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onLast().performScrollToIndex(4)
+        rule.onNodeWithText("pihole").performClick()
+        rule.onNode(isDialog()).captureRoboImage("build/shots/nas_container.png")
+        rule.onNodeWithText("Stoppen").performClick()
+        assertEquals("pihole STOP", sent)
+    }
+
+    @Test fun signOutSoon() {
+        val d = state.devices.first { it.shortName == "nas" }.copy(expires = java.time.Instant.now().plusSeconds(5 * 86400 + 600).toString())
+        var kept = false
+        show { androidx.compose.foundation.layout.Column { DeviceDetails(d, state, object : Actions { override fun keepSignedIn(device: Device, on: Boolean) { kept = on } }) {} } }
+        rule.onNodeWithText("Wird in 5 Tagen abgemeldet").assertExists(); shot("geraet_ablauf")
+        rule.onNodeWithText("Immer angemeldet lassen").performClick(); assertEquals(true, kept)
     }
 
     @Test fun nasLight() { show(dark = false) { AppScreen(state.copy(nas = nasState), once, startTab = 2) }; shot("nas_hell") }

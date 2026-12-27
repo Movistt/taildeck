@@ -338,7 +338,7 @@ private fun NasContent(n: NasState, l: Look) {
     val cells = listOfNotNull(
         Triple("CPU", "${s.cpu}%", s.cpu), Triple("RAM", "${s.ram}%", s.ram),
         s.space.maxOfOrNull { it.percent }?.let { Triple("Speicher", "$it%", it) },
-        s.temperature?.let { Triple("Temperatur", "$it°", null) },
+        s.degrees?.let { Triple("Temperatur", "$it°", null) },
     )
     val size = LocalSize.current
     val rows = if (size.width < 220.dp) cells.chunked(2) else listOf(cells)

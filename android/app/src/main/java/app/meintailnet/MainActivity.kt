@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     /** Vom Gerät-Widget gewünschtes Gerät. */
     private val show = mutableStateOf<String?>(null)
+    private val newWarn by lazy { mutableStateOf(app.store.newWarn) }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity(), Actions {
                     UiState(
                         ready, vpn, pending, sortDevices(devices), users, invites, links, watched, expires, sync,
                         app.store.lastExitNode, busy.value, error.value, newInvite.value, night, update, progress,
-                        BuildConfig.VERSION_NAME, updateNote.value, nas,
+                        BuildConfig.VERSION_NAME, updateNote.value, nas, newWarn.value,
                     ),
                     this, snackbar, show = show.value, onShown = { show.value = null },
                 )
@@ -199,6 +200,27 @@ class MainActivity : ComponentActivity(), Actions {
                 if (app.store.nasWarn) allowNotifications()
             }
         }
+    }
+
+    override fun container(name: String, what: ContainerCommand) {
+        lifecycleScope.launch {
+            val done = when (what) { ContainerCommand.START -> "gestartet"; ContainerCommand.STOP -> "gestoppt"; ContainerCommand.RESTART -> "neu gestartet" }
+            say(app.nas.container(name, what) ?: "$name $done")
+        }
+    }
+
+    override fun powerNas(restart: Boolean) = confirm(if (restart) "NAS neu starten" else "NAS herunterfahren") {
+        lifecycleScope.launch { app.nas.power(restart)?.let(::say) }
+    }
+
+    override fun warnNew(on: Boolean) {
+        app.store.newWarn = on
+        newWarn.value = on
+        if (on) allowNotifications()
+    }
+
+    override fun keepSignedIn(device: Device, on: Boolean) = confirm("${device.shortName}: Anmeldung ändern") {
+        change(if (on) "${device.shortName} bleibt angemeldet" else "Der Ablauf ist eingeschaltet") { api().setExpiryDisabled(device.key, on) }
     }
 
     override fun closeNasLogin() = app.nas.closeLogin()

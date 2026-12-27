@@ -48,6 +48,11 @@ class Api(private val token: String, private val base: String = "https://api.tai
         call("POST", "/device/${enc(id)}/authorized", AppJson.encodeToString(mapOf("authorized" to true)))
     }
 
+    /** Schaltet aus oder ein, dass Tailscale das Gerät nach einer Frist abmeldet. */
+    suspend fun setExpiryDisabled(id: String, off: Boolean) {
+        call("POST", "/device/${enc(id)}/key", AppJson.encodeToString(mapOf("keyExpiryDisabled" to off)))
+    }
+
     suspend fun deleteDevice(id: String) { call("DELETE", "/device/${enc(id)}") }
 
     suspend fun key(id: String): KeyInfo =

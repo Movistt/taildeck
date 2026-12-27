@@ -22,6 +22,9 @@ function fromApi(d, now) {
     authorized: d.authorized !== false,
     external: !!d.isExternal,
     update: !!d.updateAvailable,
+    // Danach meldet Tailscale das Gerät ab. null = nie
+    expires: d.keyExpiryDisabled || !(Date.parse(d.expires) > 1e12) ? null : Date.parse(d.expires),
+    neverExpires: !!d.keyExpiryDisabled,
     rx: 0, tx: 0, link: null, self: false,
   }
 }

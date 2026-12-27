@@ -111,6 +111,7 @@ data class UiState(
     /** Ergebnis der letzten Suche nach Updates von Hand. */
     val updateNote: String? = null,
     val nas: NasState = NasState(),
+    val newWarn: Boolean = true,
 )
 
 interface Actions {
@@ -134,6 +135,10 @@ interface Actions {
     fun warnNas(on: Boolean, limit: Int) {}
     fun liveNas(on: Boolean) {}
     fun forgetNas() {}
+    fun container(name: String, what: ContainerCommand) {}
+    fun powerNas(restart: Boolean) {}
+    fun keepSignedIn(device: Device, on: Boolean) {}
+    fun warnNew(on: Boolean) {}
     fun rename(device: Device, name: String) {}
     fun authorize(device: Device) {}
     fun remove(device: Device) {}
@@ -383,6 +388,7 @@ private fun DeviceRow(d: Device, a: Actions, modifier: Modifier = Modifier) {
                 agoLabel(d.lastSeen).replaceFirstChar { it.uppercase() },
                 style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
             )
+            signOutLabel(d)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.error) }
         }
         d.ipv4?.let { ip ->
             Box(
@@ -436,6 +442,11 @@ fun ColumnScope.DeviceDetails(d: Device, s: UiState, a: Actions, onClose: () -> 
             Switch(d.key in s.watched, null)
         }
         if (!d.isExternal) {
+            if (d.tags.isEmpty()) SwitchLine(
+                "Immer angemeldet lassen",
+                signOutLabel(d) ?: d.signOut?.let { "Sonst meldet Tailscale es am ${Day.format(it)} ab" } ?: "Sinnvoll für Geräte wie dein NAS",
+                d.keyExpiryDisabled,
+            ) { a.keepSignedIn(d, it) }
             ActionLine("Umbenennen") { dialog = "rename" }
             ActionLine("Entfernen", danger = true) { dialog = "remove" }
         }
@@ -448,6 +459,8 @@ fun ColumnScope.DeviceDetails(d: Device, s: UiState, a: Actions, onClose: () -> 
         ) { a.remove(d); onClose() }
     }
 }
+
+private val Day = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault())
 
 @Composable
 internal fun ActionLine(text: String, danger: Boolean = false, onClick: () -> Unit) = Box(
@@ -710,6 +723,7 @@ private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
                 } else {
                     ActionLine("Neuen Schlüssel eingeben") { edit = true }
                 }
+                SwitchLine("Neue Geräte melden", "Meldung, sobald ein Gerät oder eine Person dazukommt", s.newWarn, a::warnNew)
                 ActionLine("Nach Updates suchen", onClick = a::checkUpdate)
                 Text(
                     s.updateNote ?: "Installiert ist Version ${s.version}",

@@ -75,6 +75,7 @@ class LiveService : Service() {
             // Bei offenem NAS-Bereich misst schon die App.
             val last = app.nas.state.value.history.lastOrNull()?.time ?: 0
             if (System.currentTimeMillis() - last >= EVERY_MS - 1_000) app.nas.poll()
+            app.nas.state.value.status?.takeIf { System.currentTimeMillis() - it.time < 2 * EVERY_MS }?.let { warnNas(app, it, live = true) }
             getSystemService(NotificationManager::class.java).notify(ID, notification())
             // Hängt das Zeichnen einmal, geht es mit der nächsten Messung weiter.
             withTimeoutOrNull(EVERY_MS) { NasWidget().updateAll(this@LiveService) }
@@ -88,8 +89,8 @@ class LiveService : Service() {
     private fun notification(): Notification {
         val n = app.nas.state.value
         val s = n.status
-        val text = n.error ?: if (s == null) "Verbinde mit dem NAS…" else listOfNotNull(
-            "CPU ${s.cpu}%", "RAM ${s.ram}%", s.temperature?.let { "$it °C" },
+        val text = n.power ?: n.error ?: if (s == null) "Verbinde mit dem NAS…" else listOfNotNull(
+            "CPU ${s.cpu}%", "RAM ${s.ram}%", s.degrees?.let { "$it °C" },
         ).joinToString("   ")
         return Notification.Builder(this, "live").setSmallIcon(R.drawable.ic_server)
             .setContentTitle(n.name.ifEmpty { "NAS" }).setContentText(text)

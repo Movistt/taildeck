@@ -32,7 +32,12 @@ data class Device(
     val updateAvailable: Boolean = false,
     val tags: List<String> = emptyList(),
     val enabledRoutes: List<String> = emptyList(),
+    val expires: String? = null,
+    val keyExpiryDisabled: Boolean = false,
 ) {
+    /** Zeitpunkt, an dem Tailscale das Gerät abmeldet. null = nie oder unbekannt. */
+    val signOut: Instant? get() = if (keyExpiryDisabled || isExternal) null else parseTime(expires)?.takeIf { it.epochSecond > 1_000_000_000 }
+
     val key get() = nodeId.ifEmpty { id }
     val shortName get() = name.substringBefore('.').ifEmpty { hostname }
     val ipv4 get() = addresses.firstOrNull { ':' !in it }
@@ -42,6 +47,30 @@ data class Device(
     /** Ältere Antworten kennen connectedToControl nicht, dann zählt der letzte Kontakt. */
     fun isOnline(now: Instant = Instant.now()): Boolean =
         connectedToControl ?: (parseTime(lastSeen)?.let { Duration.between(it, now).toMinutes() < 5 } ?: false)
+}
+
+fun daysUntil(t: Instant, now: Instant = Instant.now()): Long = Math.floorDiv(t.epochSecond - now.epochSecond, 86_400L)
+
+/** Hinweis, wenn Tailscale das Gerät in den nächsten 14 Tagen abmeldet. */
+fun signOutLabel(d: Device, now: Instant = Instant.now()): String? {
+    val days = daysUntil(d.signOut ?: return null, now)
+    return when {
+        days < 0 -> "Anmeldung abgelaufen"
+        days == 0L -> "Wird heute abgemeldet"
+        days == 1L -> "Wird morgen abgemeldet"
+        days < 14 -> "Wird in $days Tagen abgemeldet"
+        else -> null
+    }
+}
+
+/** Wer bald abgemeldet wird: Gerät zu Stufe 14 oder 2 Tage. Lange nicht benutzte Geräte zählen nicht. */
+fun signOutStages(devices: List<Device>, now: Instant = Instant.now()): Map<String, Int> = buildMap {
+    for (d in devices) {
+        val days = daysUntil(d.signOut ?: continue, now)
+        val seen = parseTime(d.lastSeen)
+        if (!d.isOnline(now) && (seen == null || daysUntil(now, seen) > 30)) continue
+        if (days < 2) put(d.key, 2) else if (days < 14) put(d.key, 14)
+    }
 }
 
 @Serializable data class DeviceList(val devices: List<Device> = emptyList())

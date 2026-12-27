@@ -50,6 +50,7 @@ class App : Application() {
                 NotificationChannel("offline", "Gerät offline", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel("nas", "NAS", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel("device", "Geräte und Personen", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("live", "Live-Widget", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
                 NotificationChannel("key", "Zugangsschlüssel", NotificationManager.IMPORTANCE_DEFAULT),
             )
@@ -157,6 +158,8 @@ class Repo(private val store: Store) {
     }
 
     suspend fun refreshDevices(): List<Device> = api().devices().also(::saveDevices)
+
+    suspend fun refreshUsers(): List<User> = api().users().also { store.users = it; users.value = it }
 
     suspend fun refreshAll() = coroutineScope {
         val api = api()

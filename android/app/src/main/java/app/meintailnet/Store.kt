@@ -34,9 +34,10 @@ class Store(context: Context) {
         get() = read("nasRan", emptySet())
         set(v) = write("nasRan", v)
 
-    var nasNotified: Set<String>
-        get() = read("nasNotified", emptySet())
-        set(v) = write("nasNotified", v)
+    /** Gemeldete Probleme und wann sie zuletzt bestanden. */
+    var nasTold: Map<String, Long>
+        get() = read("nasTold", emptyMap())
+        set(v) = write("nasTold", v)
 
     var nasWarn: Boolean
         get() = p.getBoolean("nasWarn", true)
@@ -83,6 +84,20 @@ class Store(context: Context) {
     var offlineNotified: Set<String>
         get() = read("offlineNotified", emptySet())
         set(v) = write("offlineNotified", v)
+
+    /** Bekannte Geräte und Personen. null = noch nie nachgesehen. */
+    var known: Set<String>?
+        get() = read("known", null)
+        set(v) = write("known", v)
+
+    var newWarn: Boolean
+        get() = p.getBoolean("newWarn", true)
+        set(v) = p.edit { putBoolean("newWarn", v) }
+
+    /** Gemeldete Abmeldungen: Gerät zu Stufe, siehe [signOutStages]. */
+    var signOutTold: Map<String, Int>
+        get() = read("signOutTold", emptyMap())
+        set(v) = write("signOutTold", v)
 
     var lastExitNode: String?
         get() = p.getString("lastExitNode", null)

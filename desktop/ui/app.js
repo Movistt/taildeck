@@ -10,6 +10,7 @@ const ICONS = {
   moon: 'M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z', down: 'M12 4v14M6 12.500l6 6l6-6', up: 'M12 20V6M6 11.500l6-6l6 6',
   link: 'M14 5h5v5M19 5l-8 8M11 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-5', copy: 'M9 9h10v11H9zM5 15V4h10', trash: 'M4.500 7h15M9 7V4.500h6V7M6.500 7l1 13h9l1-13',
 }
+ICONS.power = 'M12 3v8M7 6.500a7.500 7.500 0 1 0 10 0'
 ICONS.server = 'M5 4h14v7H5zM5 13h14v7H5zM8 7.500h.01M8 16.500h.01M12 7.500h4M12 16.500h4'
 ICONS.temp = 'M10 13.500V5.500a2 2 0 1 1 4 0v8a4 4 0 1 1-4 0zM12 9v8'
 ICONS.disk = 'M12 4c4.500 0 8 1.200 8 3s-3.500 3-8 3s-8-1.200-8-3s3.500-3 8-3zM4 7v10c0 1.800 3.500 3 8 3s8-1.200 8-3V7M4 12c0 1.800 3.500 3 8 3s8-1.200 8-3'
@@ -125,6 +126,12 @@ function tools() {
 
 // ---------- Seiten
 const head = (title, text, ...right) => h('div', { class: 'head' }, h('div', { class: 'grow' }, h('h1', {}, title), text ? h('p', {}, text) : null), right)
+/** Hinweis, wenn Tailscale das Gerät in den nächsten 14 Tagen abmeldet. */
+function soon(d) {
+  if (!d.expires || d.external) return null
+  const n = Math.floor((d.expires - Date.now()) / 86400000)
+  return n < 0 ? 'Anmeldung abgelaufen' : n < 14 ? `Wird ${n === 0 ? 'heute' : n === 1 ? 'morgen' : `in ${n} Tagen`} abgemeldet` : null
+}
 const dot = (d) => h('span', { class: 'dot' + (d.online ? ' on' : ''), title: d.online ? 'online' : 'offline', role: 'img', 'aria-label': d.online ? 'online' : 'offline' })
 const ip = (d) => d.ipv4 ? h('button', { class: 'ip', 'data-k': 'ip' + d.key, title: 'IP kopieren', onclick: (e) => { e.stopPropagation(); copy(d.ipv4, 'IP') } }, d.ipv4) : null
 
@@ -196,7 +203,7 @@ function devices() {
       h('tbody', {}, S.devices.map((d) => h('tr', { class: 'go', onclick: () => openDrawer(d.key) },
         h('td', {}, h('div', { class: 'row' }, dot(d), h('button', { class: 'name cut', 'data-k': 'd' + d.key }, d.name), d.self ? h('span', { class: 'dim' }, 'dieser PC') : null)),
         h('td', {}, ip(d)), h('td', { class: 'dim' }, owner(d)), h('td', { class: 'dim' }, d.os),
-        h('td', { class: 'dim' }, !d.authorized ? 'Wartet auf Freigabe' : !d.online ? ago(d.lastSeen).replace(/^./, (c) => c.toUpperCase()) : d.link ? `Online, ${d.link}` : 'Online'))))))
+        h('td', { class: 'dim' }, !d.authorized ? 'Wartet auf Freigabe' : soon(d) ? soon(d) : !d.online ? ago(d.lastSeen).replace(/^./, (c) => c.toUpperCase()) : d.link ? `Online, ${d.link}` : 'Online'))))))
       : h('div', { class: 'card empty' }, 'Noch keine Geräte. Schalte Tailscale ein oder hinterlege einen Zugangsschlüssel.'),
   ]
 }
@@ -235,11 +242,12 @@ function nas() {
     h('div', { class: 'card empty' }, h('div', {}, h('p', { style: { marginBottom: '14px' } }, 'Auf dem NAS musst du nichts installieren. TailDeck liest die Werte direkt aus DSM.'), h('button', { class: 'btn solid', 'data-k': 'nasin', onclick: nasBox }, 'NAS verbinden')))]
   const top = head(n.name, s?.model || 'Synology', h('button', { class: 'btn', 'data-k': 'nasin', onclick: nasBox }, 'Neu verbinden'),
     h('button', { class: 'btn red', 'data-k': 'nasout', onclick: () => confirmBox('Verbindung zum NAS löschen?', 'TailDeck vergisst Benutzer und Passwort. Auf dem NAS ändert sich nichts.', 'Löschen', () => act('nasLogout', {}, 'Verbindung gelöscht')) }, 'Trennen'))
-  const note = n.error ? h('div', { class: 'note' }, h('span', { class: 'grow' }, n.error)) : null
+  const note = n.power || n.error ? h('div', { class: 'note' }, h('span', { class: 'grow' }, n.power === 'reboot' ? 'Das NAS startet neu. Das dauert ein paar Minuten.' : n.power ? 'Das NAS fährt herunter.' : n.error)) : null
   const warn = h('div', { class: 'card pad' },
-    h('button', { class: 'setting', role: 'switch', 'data-k': 'naswarn', 'aria-checked': String(n.warn), onclick: () => act('nasWarn', { on: !n.warn }) }, h('span', { class: 'grow' }, 'Bei Problemen melden', h('div', { class: 'dim' }, 'Hohe Last, voller Speicher, Überhitzung und gestoppte Container')), h('span', { class: 'sw' })),
+    h('button', { class: 'setting', role: 'switch', 'data-k': 'naswarn', 'aria-checked': String(n.warn), onclick: () => act('nasWarn', { on: !n.warn }) }, h('span', { class: 'grow' }, 'Bei Problemen melden', h('div', { class: 'dim' }, 'Kranke oder heisse Festplatten, voller Speicher, hohe Last und gestoppte Container')), h('span', { class: 'sw' })),
     n.warn ? h('div', { class: 'setting' }, h('span', { class: 'grow' }, 'CPU, RAM und Speicher ab'), h('div', { class: 'seg' }, [80, 90, 95].map((v) => h('button', { 'data-k': 'nl' + v, 'aria-pressed': String(n.limit === v), onclick: () => act('nasWarn', { limit: v }) }, `${v}%`)))) : null)
   if (!s) return [top, note, n.error ? null : h('div', { class: 'card empty' }, 'Verbinde mit dem NAS…'), warn]
+  const heat = s.disks.filter((d) => d.temp != null).reduce((a, d) => (a && a.temp >= d.temp ? a : d), null)
   const pts = n.history, five = pts.filter((p) => S.now - p.t < 300000), full = s.space.reduce((a, v) => (a && a.percent >= v.percent ? a : v), null)
   const shown = nasRange === '5m' ? five : pts, w = Math.floor(($('page').clientWidth - 48 - (innerWidth > 1080 ? 14 : 0)) / (innerWidth > 1080 ? 2 : 1)) - 38
   const chart = (title, id, series, opts) => h('div', { class: 'card pad' }, h('h2', {}, title),
@@ -252,18 +260,38 @@ function nas() {
     h('div', { class: 'stats' },
       stat('CPU', `${s.cpu}%`, 'ausgelastet', 'gear', 'var(--s1)', spark(five, 'cpu', 'var(--s1)', 100)),
       stat('RAM', `${s.ram}%`, s.ramTotal ? `von ${Math.round(s.ramTotal / 2 ** 30)} GB belegt` : 'belegt', 'devices', 'var(--s2)', spark(five, 'ram', 'var(--s2)', 100)),
-      stat('Temperatur', s.temperature == null ? '–' : `${s.temperature} °C`, s.hot ? 'zu heiss' : 'im normalen Bereich', 'temp', 'var(--s3)', null),
+      heat ? stat('Temperatur', `${heat.temp} °C`, heat.hot || s.hot ? 'zu heiss' : 'wärmste Platte', 'temp', 'var(--s3)', null)
+        : stat('Temperatur', s.temperature == null ? '–' : `${s.temperature} °C`, s.hot ? 'zu heiss' : 'laut DSM', 'temp', 'var(--s3)', null),
       stat('Speicher', full ? `${full.percent}%` : '–', full ? `belegt auf ${full.name}` : 'keine Angabe', 'disk', 'var(--s4)', null)),
     h('div', { class: 'row', style: { marginBottom: '14px' } }, h('span', { class: 'grow' }), h('div', { class: 'seg' }, [['5m', '5 Min.'], ['1h', '1 Std.']].map(([k, t]) => h('button', { 'data-k': 'nr' + k, 'aria-pressed': String(nasRange === k), onclick: () => { nasRange = k; render() } }, t)))),
     h('div', { class: 'two' }, plot),
+    s.disks.length ? h('div', { class: 'card', style: { marginTop: '14px' } }, h('table', {}, h('thead', {}, h('tr', {}, ['Festplatte', 'Modell', 'Zustand', 'Temperatur'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, s.disks.map((d) => h('tr', {}, h('td', { class: 'name' }, d.name), h('td', { class: 'dim' }, d.model),
+        h('td', { class: d.trouble ? 'bad' : 'dim' }, d.trouble || `In Ordnung${d.life == null ? '' : `, ${d.life}% Lebensdauer übrig`}`), h('td', { class: 'num' + (d.hot ? ' bad' : '') }, d.temp == null ? '–' : `${d.temp} °C`)))))) : null,
     h('div', { class: 'card', style: { margin: '14px 0' } }, s.containers === null ? h('div', { class: 'empty' }, 'Container Manager ist auf diesem NAS nicht installiert oder für dieses Konto gesperrt.')
-      : s.containers.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Container', 'Zustand', 'CPU', 'RAM'].map((t) => h('th', {}, t)))),
+      : s.containers.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Container', 'Zustand', 'CPU', 'RAM', ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, s.containers.map((c) => h('tr', {}, h('td', { class: 'name' }, c.name), h('td', { class: 'dim' }, h('div', { class: 'row' }, h('span', { class: 'dot' + (c.running ? ' on' : '') }), c.running ? 'Läuft' : 'Gestoppt')),
-          h('td', { class: 'num' }, c.running && c.cpu != null ? `${c.cpu.toLocaleString('de-CH', { maximumFractionDigits: 1 })}%` : '–'), h('td', { class: 'num' }, c.running && c.memory ? bytes(c.memory) : '–')))))
+          h('td', { class: 'num' }, c.running && c.cpu != null ? `${c.cpu.toLocaleString('de-CH', { maximumFractionDigits: 1 })}%` : '–'), h('td', { class: 'num' }, c.running && c.memory ? bytes(c.memory) : '–'), h('td', {}, containerButtons(c))))))
         : h('div', { class: 'empty' }, 'Noch keine Container')),
     warn,
+    h('div', { class: 'row', style: { marginTop: '14px' } },
+      h('button', { class: 'btn', 'data-k': 'reboot', onclick: () => powerBox('reboot') }, icon('power'), 'NAS neu starten'),
+      h('button', { class: 'btn red', 'data-k': 'shutdown', onclick: () => powerBox('shutdown') }, 'NAS herunterfahren')),
   ]
 }
+const working = new Set()
+function containerButtons(c) {
+  if (working.has(c.name)) return h('div', { class: 'dim tools' }, 'Moment…')
+  const run = async (what, done) => { working.add(c.name); render(); await act('nasContainer', { name: c.name, what }, done); working.delete(c.name); render() }
+  const ask = (what, title, text, label, done) => confirmBox(title, text, label, () => { run(what, done) })
+  return h('div', { class: 'row tools' }, c.running ? [
+    h('button', { class: 'btn', 'data-k': 'cr' + c.name, onclick: () => ask('restart', `${c.name} neu starten?`, 'Der Container ist kurz nicht erreichbar.', 'Neu starten', `${c.name} neu gestartet`) }, 'Neu starten'),
+    h('button', { class: 'btn', 'data-k': 'cs' + c.name, onclick: () => ask('stop', `${c.name} stoppen?`, 'Der Container bleibt aus, bis du ihn wieder startest.', 'Stoppen', `${c.name} gestoppt`) }, 'Stoppen'),
+  ] : h('button', { class: 'btn', 'data-k': 'ca' + c.name, onclick: () => run('start', `${c.name} gestartet`) }, 'Starten'))
+}
+const powerBox = (what) => what === 'reboot'
+  ? confirmBox('NAS neu starten?', 'Alle Dienste und offenen Dateien auf dem NAS werden unterbrochen. Nach ein paar Minuten ist es wieder da.', 'Neu starten', () => act('nasPower', { what }, 'Das NAS startet neu'))
+  : confirmBox('NAS herunterfahren?', 'Einschalten kannst du es danach nur am Gerät selbst, nicht von unterwegs.', 'Herunterfahren', () => act('nasPower', { what }, 'Das NAS fährt herunter'))
 function nasBox() {
   const list = S.devices.filter((d) => d.ipv4 && !d.self), guess = list.find((d) => d.key === S.nas.key) || list.find((d) => /nas|syno|diskstation|^ds\d/i.test(d.name)) || list.find((d) => /linux/i.test(d.os))
   let key = guess?.key
@@ -304,6 +332,7 @@ function settings() {
       h('div', { class: 'card pad' },
         h('div', { class: 'setting' }, h('span', { class: 'grow' }, 'Darstellung'), h('div', { class: 'seg' }, [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'Automatisch']].map(([k, t]) => h('button', { 'data-k': 't' + k, 'aria-pressed': String(S.theme === k), onclick: () => act('theme', { theme: k }) }, t)))),
         sw('tray', 'Beim Schliessen im Infobereich weiterlaufen', S.tray, () => act('tray', { on: !S.tray })),
+        sw('newwarn', 'Neue Geräte und Personen melden', S.newWarn, () => act('newWarn', { on: !S.newWarn })),
         S.platform !== 'linux' ? sw('auto', 'Mit dem PC starten', S.autostart, () => act('autostart', { on: !S.autostart })) : null,
         h('div', { class: 'setting' }, h('span', { class: 'grow' }, 'Updates', h('div', { class: 'dim' }, `Installiert ist Version ${S.version}`)),
           h('button', { class: 'btn', 'data-k': 'updates', onclick: async () => { const r = await act('checkUpdate'); if (r) toast(r.value) } }, 'Nach Updates suchen')))),
@@ -326,6 +355,8 @@ function drawer(focus) {
       links.map((l, i) => h('div', { class: 'row', style: { marginBottom: '8px' } }, h('button', { class: 'btn grow', 'data-k': 'l' + i, onclick: () => act('open', { url: l.url }) }, l.label), h('button', { class: 'icon', 'data-k': 'lx' + i, 'aria-label': `${l.label} löschen`, onclick: () => act('links', { key: d.key, list: links.filter((x) => x !== l) }) }, icon('trash')))),
       h('button', { class: 'btn', 'data-k': 'addlink', onclick: () => linkBox(d, links) }, 'Dienst hinzufügen')),
     h('button', { class: 'setting', role: 'switch', 'data-k': 'watch', 'aria-checked': String(watched), onclick: () => act('watch', { key: d.key, on: !watched }) }, h('span', { class: 'grow' }, 'Melden, wenn offline'), h('span', { class: 'sw' })),
+    d.apiId && !d.external && !d.tags.length ? h('button', { class: 'setting', role: 'switch', 'data-k': 'expiry', 'aria-checked': String(!!d.neverExpires), onclick: () => act('expiry', { id: d.apiId, off: !d.neverExpires }, d.neverExpires ? 'Der Ablauf ist eingeschaltet' : `${d.name} bleibt angemeldet`) },
+      h('span', { class: 'grow' }, 'Immer angemeldet lassen', h('div', { class: 'dim' }, d.neverExpires ? 'Sinnvoll für Geräte wie dein NAS' : d.expires ? (d.expires < Date.now() ? 'Die Anmeldung ist abgelaufen' : `Sonst meldet Tailscale es am ${new Date(d.expires).toLocaleDateString('de-CH')} ab`) : 'Sinnvoll für Geräte wie dein NAS')), h('span', { class: 'sw' })) : null,
     d.apiId && !d.external ? h('div', { class: 'row' },
       h('button', { class: 'btn', 'data-k': 'rename', onclick: () => renameBox(d) }, 'Umbenennen'),
       h('button', { class: 'btn red', 'data-k': 'remove', onclick: () => confirmBox(`${d.name} entfernen?`, 'Das Gerät verliert den Zugang und muss sich neu anmelden.', 'Entfernen', async () => { if (await act('removeDevice', { id: d.apiId }, `${d.name} entfernt`)) closeDrawer() }) }, 'Entfernen')) : null)

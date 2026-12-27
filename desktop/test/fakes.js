@@ -26,7 +26,7 @@ function status(on, tick, exit) {
 
 function server() {
   const calls = []
-  let invites = [{ id: 'i1', role: 'member', inviteUrl: 'https://login.tailscale.com/uinv/offen123' }], suspended = true
+  let invites = [{ id: 'i1', role: 'member', inviteUrl: 'https://login.tailscale.com/uinv/offen123' }], suspended = true, never = false
   const s = http.createServer((req, res) => {
     let body = ''
     req.on('data', (c) => { body += c })
@@ -37,12 +37,13 @@ function server() {
       if (req.headers.authorization !== 'Bearer tskey-api-kTEST-geheim') return send(401, { message: 'API token invalid' })
       if (path.endsWith('/devices')) {
         const st = status(true, 1)
-        return send(200, { devices: [st.Self, ...Object.values(st.Peer)].map((p) => ({ nodeId: p.ID, name: p.DNSName.slice(0, -1), addresses: p.TailscaleIPs, os: p.OS, user: st.User[p.UserID].LoginName, connectedToControl: p.Online, lastSeen: p.LastSeen, authorized: true, enabledRoutes: p.HostName === 'nas' ? ['0.0.0.0/0', '::/0'] : [] })) })
+        return send(200, { devices: [st.Self, ...Object.values(st.Peer)].map((p) => ({ nodeId: p.ID, name: p.DNSName.slice(0, -1), addresses: p.TailscaleIPs, os: p.OS, user: st.User[p.UserID].LoginName, connectedToControl: p.Online, lastSeen: p.LastSeen, authorized: true, keyExpiryDisabled: p.HostName === 'nas' && never, expires: new Date(Date.now() + (p.HostName === 'nas' ? 9.5 : 100) * 86400000).toISOString(), enabledRoutes: p.HostName === 'nas' ? ['0.0.0.0/0', '::/0'] : [] })) })
       }
       if (path.endsWith('/users')) return send(200, { users: [
         { id: 'u1', displayName: 'Alex Muster', loginName: 'alex@example.com', role: 'owner', type: 'member', status: 'active' },
         { id: 'u2', displayName: 'Anna Beispiel', loginName: 'anna@example.com', role: 'member', type: 'member', status: 'active' },
         { id: 'u3', displayName: 'Ben Test', loginName: 'ben@example.com', role: 'admin', type: 'member', status: suspended ? 'suspended' : 'active' }] })
+      if (/\/device\/[^/]+\/key$/.test(path)) { never = JSON.parse(body).keyExpiryDisabled; return send(200, {}) }
       if (path.endsWith('/restore')) { suspended = false; return send(200, {}) }
       if (path.endsWith('/user-invites')) {
         if (req.method === 'GET') return send(200, invites.length ? invites : null)
@@ -59,8 +60,8 @@ function server() {
 
 /** Nachgestelltes DSM. Antworten im Format echter Geräte, zweistufige Anmeldung mit Code 123456. */
 function dsm() {
-  const calls = [], st = { otp: true, expire: false, stopped: false, hot: false, cpu: 9, admin: true }
-  const apis = Object.fromEntries([['SYNO.API.Auth', 7], ['SYNO.Core.System.Utilization', 1], ['SYNO.DSM.Info', 2], ['SYNO.Storage.CGI.Storage', 1], ['SYNO.Docker.Container', 1], ['SYNO.Docker.Container.Resource', 1]].map(([k, v]) => [k, { path: 'entry.cgi', minVersion: 1, maxVersion: v }]))
+  const calls = [], st = { otp: true, expire: false, stopped: false, hot: false, cpu: 9, admin: true, disk: 'normal' }
+  const apis = Object.fromEntries([['SYNO.API.Auth', 7], ['SYNO.Core.System.Utilization', 1], ['SYNO.DSM.Info', 2], ['SYNO.Storage.CGI.Storage', 1], ['SYNO.Docker.Container', 1], ['SYNO.Docker.Container.Resource', 1], ['SYNO.Core.System', 3]].map(([k, v]) => [k, { path: 'entry.cgi', minVersion: 1, maxVersion: v }]))
   let n = 0
   const s = http.createServer((req, res) => {
     let body = ''
@@ -83,7 +84,11 @@ function dsm() {
         return ok({ cpu: { user_load: st.cpu - 5, system_load: 2, other_load: 3 }, memory: { memory_size: 4194304, real_usage: 24, total_real: 3867268 }, network: [{ device: 'total', rx: Math.round(2.1e6 + 9e5 * w), tx: Math.round(8e5 + 5e5 * w) }, { device: 'eth0', rx: 1, tx: 1 }] })
       }
       if (q.api === 'SYNO.DSM.Info') return ok({ model: 'DS918+', ram: 4096, temperature: 40, temperature_warn: st.hot, uptime: 155084 })
-      if (q.api === 'SYNO.Storage.CGI.Storage') return ok({ volumes: [{ id: 'volume_1', vol_path: '/volume1', size: { total: '38378964738048', used: '26724878606336' } }] })
+      if (q.api === 'SYNO.Storage.CGI.Storage') return ok({ volumes: [{ id: 'volume_1', vol_path: '/volume1', status: 'normal', size: { total: '38378964738048', used: '26724878606336' } }], disks: [
+        { id: 'sda', name: 'Drive 1', longName: 'Laufwerk 1', model: 'WD80EFAX-68KNBN0        ', diskType: 'SATA', isSsd: false, temp: 36, status: 'normal', overview_status: 'normal', smart_status: 'normal', remain_life: -1, exceed_bad_sector_thr: false, below_remain_life_thr: false },
+        { id: 'sdb', name: 'Drive 2', longName: 'Laufwerk 2', model: 'WD80EFAX-68KNBN0        ', diskType: 'SATA', isSsd: false, temp: 38, status: st.disk, overview_status: st.disk, smart_status: 'normal', remain_life: -1, exceed_bad_sector_thr: false, below_remain_life_thr: false }] })
+      if (q.api === 'SYNO.Core.System' && ['reboot', 'shutdown'].includes(q.method)) { if (q.version !== '1') return bad(104); st.power = q.method; return ok({}) }
+      if (q.api === 'SYNO.Docker.Container' && q.method !== 'list') { if (q.name !== 'pihole') return bad(114); st.stopped = q.method === 'stop'; return ok({}) }
       if (q.api === 'SYNO.Docker.Container') return ok({ containers: [{ name: 'homeassistant', status: 'running' }, { name: 'pihole', status: st.stopped ? 'stopped' : 'running' }, { name: 'alt', status: 'stopped' }] })
       if (q.api === 'SYNO.Docker.Container.Resource') return ok({ resources: [{ name: 'homeassistant', cpu: 1.2345, memory: 412106688, memoryPercent: 10.1 }, { name: 'pihole', cpu: 0, memory: 21106688, memoryPercent: 0.5 }] })
       bad(102)

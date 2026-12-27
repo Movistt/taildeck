@@ -60,6 +60,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         checkNas()
         try {
             var devices = app.repo.refreshDevices()
+            checkSignOut(devices)
+            checkNew(devices)
             val suspects = offlineWatched(devices) - app.store.offlineNotified
             if (suspects.isNotEmpty()) {
                 // Kurze Unterbrüche, z. B. ein Neustart, nicht melden.
@@ -97,6 +99,36 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         app.store.offlineNotified = offline
     }
 
+    private fun checkSignOut(devices: List<Device>) {
+        val told = app.store.signOutTold
+        val now = signOutStages(devices)
+        for (d in devices) {
+            val stage = now[d.key] ?: continue
+            if (stage >= (told[d.key] ?: Int.MAX_VALUE)) continue
+            val label = signOutLabel(d) ?: continue
+            notify(app, "device", d.key.hashCode(), "${d.shortName}: $label", if (daysUntil(d.signOut!!) < 0) "Melde es in der Tailscale-App neu an." else "Tippe auf das Gerät und schalte «Immer angemeldet lassen» ein, oder melde es neu an.")
+        }
+        if (now != told) app.store.signOutTold = now
+    }
+
+    /** Neue Geräte und Personen. Beim ersten Mal wird nur gemerkt, wer schon da ist. */
+    private suspend fun checkNew(devices: List<Device>) {
+        val users = try { app.repo.refreshUsers() } catch (_: ApiException) { emptyList() }
+        val known = app.store.known
+        // Ohne Rechte für Personen bleibt deren Liste leer. Kommen sie später dazu, sind sie nicht neu.
+        val knowsUsers = known?.any { it.startsWith("u:") } == true
+        if (known != null && app.store.newWarn) {
+            devices.filter { "d:${it.key}" !in known }.forEach {
+                notify(app, "device", it.key.hashCode(), "Neues Gerät: ${it.shortName}", if (it.authorized) "Gehört zu ${it.user.ifEmpty { "unbekannt" }}." else "Es wartet auf deine Freigabe.")
+            }
+            if (knowsUsers) users.filter { "u:${it.id}" !in known }.forEach {
+                notify(app, "device", it.id.hashCode(), "Neue Person: ${it.displayName.ifEmpty { it.loginName }}", if (it.status == "needs-approval") "Sie wartet auf deine Freigabe." else "Sie ist jetzt in deinem Netzwerk.")
+            }
+        }
+        val all = known.orEmpty() + devices.map { "d:${it.key}" } + users.map { "u:${it.id}" }
+        if (all != known) app.store.known = all
+    }
+
     /** Kurze Spitzen bei CPU und RAM zählen nicht, darum wird bei hoher Last eine Minute lang nachgemessen. */
     private suspend fun checkNas() {
         var s = app.nas.poll() ?: return
@@ -106,8 +138,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             delay(20_000)
             s = app.nas.poll() ?: return
         }
-        val texts = app.nas.newProblems(s)
-        if (texts.isNotEmpty()) notify(app, "nas", 1, app.nas.state.value.name, texts.joinToString("\n"))
+        warnNas(app, s)
     }
 
     private suspend fun checkUpdate() {
@@ -138,6 +169,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
 
         fun cancel(ctx: Context) { WorkManager.getInstance(ctx).cancelUniqueWork("sync") }
     }
+}
+
+/** Meldet neue Probleme des NAS. */
+fun warnNas(app: App, s: NasStatus, live: Boolean = false) {
+    val texts = app.nas.newProblems(s, live)
+    // Eigene Nummer, damit eine spätere Meldung die über eine kranke Platte nicht ersetzt.
+    if (texts.isNotEmpty()) notify(app, "nas", texts.hashCode(), app.nas.state.value.name, texts.joinToString("\n"))
 }
 
 private fun notify(ctx: Context, channel: String, id: Int, title: String, text: String) {

@@ -6,6 +6,7 @@ import java.net.URL
 import java.net.URLConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -17,6 +18,10 @@ data class NasState(
     val warn: Boolean = true, val limit: Int = 90,
     /** Widget alle paar Sekunden erneuern, siehe [LiveService]. */
     val live: Boolean = true,
+    /** Das NAS startet gerade neu oder fährt herunter. */
+    val power: String? = null,
+    /** Container, die gerade einen Befehl ausführen. */
+    val working: Set<String> = emptySet(),
     // Anmeldung läuft:
     val busy: Boolean = false, val otp: Boolean = false, val problem: String? = null,
 )
@@ -28,6 +33,8 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
     val state = MutableStateFlow(start())
     private val lock = Mutex()
     private var client: NasClient? = null
+    private var highSince = 0L
+    private var powerAt = 0L
 
     /** Nur Tests ersetzen den Weg zum NAS. */
     var route: ((URL) -> URLConnection)? = null
@@ -55,7 +62,7 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
             val s = c.read()
             client = c
             store.nas = c.login; login = c.login; store.nasStatus = s
-            store.nasRan = s.running(); store.nasNotified = emptySet()
+            store.nasRan = s.running(); store.nasTold = emptyMap()
             state.value = start().copy(history = listOf(s.sample()))
             true
         } catch (e: NasException) {
@@ -80,10 +87,14 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
             if (c.login != login) { store.nas = c.login; this.login = c.login }
             store.nasStatus = s
             val old = state.value.history.filter { s.time - it.time < HISTORY_MS }
-            state.value = state.value.copy(status = s, history = old + s.sample(), error = null)
+            // Kurz nach dem Befehl antwortet das NAS noch.
+            state.update { it.copy(status = s, history = old + s.sample(), error = null, power = it.power.takeIf { System.currentTimeMillis() - powerAt < 90_000 }) }
             s
         } catch (e: NasException) {
-            state.value = state.value.copy(error = e.message, blocked = e.auth)
+            state.update {
+                val power = it.power.takeIf { !e.auth && System.currentTimeMillis() - powerAt < 600_000 }
+                it.copy(error = if (power == null) e.message else null, blocked = e.auth, power = power)
+            }
             null
         }
     }
@@ -105,18 +116,60 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
 
     fun forget() {
         client = null; login = null
-        store.nas = null; store.nasStatus = null; store.nasRan = emptySet(); store.nasNotified = emptySet()
+        store.nas = null; store.nasStatus = null; store.nasRan = emptySet(); store.nasTold = emptyMap()
         state.value = start()
     }
 
-    /** Vergleicht mit dem letzten Mal und gibt nur neue Probleme zurück. */
-    fun newProblems(s: NasStatus): Collection<String> {
-        val all = nasProblems(s, store.nasLimit, store.nasRan)
-        val fresh = all - store.nasNotified
-        store.nasNotified = all.keys.toSet()
+    /**
+     * Vergleicht mit dem letzten Mal und gibt nur neue Probleme zurück. [live]: gemessen wird alle paar Sekunden,
+     * dann zählt hohe Last erst nach zwei Minuten.
+     */
+    @Synchronized
+    fun newProblems(s: NasStatus, live: Boolean = false, now: Long = System.currentTimeMillis()): Collection<String> {
+        // Beim Herunterfahren stoppt das NAS seine Container, das ist kein Problem.
+        if (state.value.power != null) return emptyList()
+        val told = store.nasTold
+        val all = nasProblems(s, store.nasLimit, store.nasRan).toMutableMap()
+        highSince = if ("cpu" in all || "ram" in all) (if (highSince == 0L) now else highSince) else 0
+        if (live && now - highSince < 120_000) listOf("cpu", "ram").forEach { if (it !in told) all.remove(it) }
+        // Schwankt ein Wert um die Grenze, soll nicht jedes Mal eine Meldung kommen.
+        val next = told.filter { (k, t) -> k !in all && !k.startsWith("c:") && now - t < 600_000 } + all.keys.associateWith { k -> told[k]?.takeIf { now - it < 60_000 } ?: now }
+        if (next != told) store.nasTold = next
         // Gemerkt bleibt ein gestoppter Container, bis er wieder läuft oder gelöscht ist.
-        s.containers?.let { c -> store.nasRan = (store.nasRan + s.running()).intersect(c.map { it.name }.toSet()) }
-        return if (store.nasWarn) fresh.values else emptyList()
+        s.containers?.let { c ->
+            val ran = (store.nasRan + s.running()).intersect(c.map { it.name }.toSet())
+            if (ran != store.nasRan) store.nasRan = ran
+        }
+        return if (store.nasWarn) (all - told.keys).values else emptyList()
+    }
+
+    /** Führt einen Befehl aus und gibt den Fehlertext zurück, oder null bei Erfolg. */
+    private suspend fun command(run: suspend (NasClient) -> Unit): String? {
+        val c = lock.withLock {
+            val l = login
+            if (l == null || state.value.blocked) return "Verbinde zuerst das NAS"
+            if (tunnel() == null) return "Schalte Tailscale zuerst ein"
+            client ?: NasClient(l, viaTunnel).also { client = it }
+        }
+        return try { run(c); null } catch (e: NasException) { e.message }
+    }
+
+    suspend fun container(name: String, what: ContainerCommand): String? {
+        // Selbst gestoppt ist kein Problem, darum keine Meldung.
+        if (what != ContainerCommand.START) synchronized(this) { store.nasRan -= name }
+        state.update { it.copy(working = it.working + name) }
+        try {
+            return command { it.container(name, what) }.also { poll() }
+        } finally {
+            state.update { it.copy(working = it.working - name) }
+        }
+    }
+
+    suspend fun power(restart: Boolean): String? = command { it.power(restart) }.also { e ->
+        if (e != null) return@also
+        powerAt = System.currentTimeMillis()
+        synchronized(this) { store.nasRan = emptySet() }
+        state.update { it.copy(power = if (restart) "Das NAS startet neu. Das dauert ein paar Minuten." else "Das NAS fährt herunter.") }
     }
 
     companion object { const val HISTORY_MS = 5 * 60_000L }

@@ -43,6 +43,7 @@ class Api {
   user(id, action, body) { return this.call('POST', `/users/${encodeURIComponent(id)}/${action}`, body) }
   rename(id, name) { return this.call('POST', `/device/${encodeURIComponent(id)}/name`, { name }) }
   authorize(id) { return this.call('POST', `/device/${encodeURIComponent(id)}/authorized`, { authorized: true }) }
+  expiry(id, off) { return this.call('POST', `/device/${encodeURIComponent(id)}/key`, { keyExpiryDisabled: off }) }
   removeDevice(id) { return this.call('DELETE', `/device/${encodeURIComponent(id)}`) }
   key(id) { return this.call('GET', `/tailnet/-/keys/${encodeURIComponent(id)}`) }
 }

@@ -73,6 +73,13 @@ test('NAS: Werte, Anmeldung und Meldungen', async () => {
     box.st.expire = true; assert.equal((await n.read()).cpu, 9)
     assert.equal(problems(s, 90, ['homeassistant', 'pihole']).size, 0)
     box.st.stopped = true; box.st.hot = true; box.st.cpu = 95
-    assert.deepEqual([...problems(await n.read(), 70, ['homeassistant', 'pihole']).keys()], ['cpu', 'space:volume1', 'hot', 'c:pihole'])
+    box.st.disk = 'crashed'; n.storageAt = 0
+    assert.deepEqual([...problems(await n.read(), 70, ['homeassistant', 'pihole']).keys()], ['cpu', 'space:volume1', 'disk:Laufwerk 2', 'hot', 'c:pihole'])
+    // Befehle
+    assert.deepEqual(s.disks.map((d) => [d.name, d.model, d.temp, d.trouble]), [['Laufwerk 1', 'WD80EFAX-68KNBN0', 36, null], ['Laufwerk 2', 'WD80EFAX-68KNBN0', 38, null]])
+    await n.container('pihole', 'start'); assert.equal(box.st.stopped, false)
+    await assert.rejects(n.container('pihole', 'delete')); await assert.rejects(n.container('fremd', 'stop'))
+    await n.container('123', 'stop').catch(() => {}); assert.equal(box.calls.at(-1).q.name, '"123"')
+    await n.power('reboot'); assert.equal(box.st.power, 'reboot')
   } finally { box.close() }
 })
