@@ -20,8 +20,9 @@ class Api(private val token: String, private val base: String = "https://api.tai
     suspend fun users(): List<User> =
         AppJson.decodeFromString<UserList>(call("GET", "/tailnet/-/users")).users
 
+    /** Ohne offene Einladungen antwortet Tailscale mit null statt mit einer leeren Liste. */
     suspend fun invites(): List<Invite> =
-        AppJson.decodeFromString(call("GET", "/tailnet/-/user-invites").ifBlank { "[]" })
+        AppJson.decodeFromString<List<Invite>?>(call("GET", "/tailnet/-/user-invites").ifBlank { "null" }).orEmpty()
 
     suspend fun createInvite(role: String): Invite =
         AppJson.decodeFromString<List<Invite>>(

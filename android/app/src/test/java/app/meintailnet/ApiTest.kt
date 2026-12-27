@@ -40,6 +40,14 @@ class ApiTest {
         assertEquals("""[{"role":"admin"}]""", r.body.readUtf8())
     }
 
+    @Test fun emptyLists() = runBlocking {
+        for (body in listOf("null", "null\n", "", "[]")) { reply(body); assertEquals(emptyList<Invite>(), api.invites()) }
+        reply("""{"devices":null}"""); assertEquals(emptyList<Device>(), api.devices())
+        reply("""{"users":null}"""); assertEquals(emptyList<User>(), api.users())
+        reply("""{"devices":[{"id":"1","addresses":null,"enabledRoutes":null,"user":null}]}"""); assertEquals("1", api.devices().single().id)
+        reply("""[{"id":"9","role":"member","email":null}]"""); assertEquals("9", api.invites().single().id)
+    }
+
     @Test fun changes() = runBlocking {
         repeat(4) { reply("{}") }
         api.setRole("u1", "member"); api.renameDevice("n1", "nas"); api.deleteDevice("n1"); api.deleteInvite("9")

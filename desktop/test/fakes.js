@@ -45,7 +45,7 @@ function server() {
         { id: 'u3', displayName: 'Ben Test', loginName: 'ben@example.com', role: 'admin', type: 'member', status: suspended ? 'suspended' : 'active' }] })
       if (path.endsWith('/restore')) { suspended = false; return send(200, {}) }
       if (path.endsWith('/user-invites')) {
-        if (req.method === 'GET') return send(200, invites)
+        if (req.method === 'GET') return send(200, invites.length ? invites : null)
         const inv = { id: 'i2', role: JSON.parse(body)[0].role, inviteUrl: 'https://login.tailscale.com/uinv/neu456' }
         invites = [...invites, inv]; return send(200, [inv])
       }
