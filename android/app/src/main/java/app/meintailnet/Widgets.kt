@@ -2,6 +2,7 @@ package app.meintailnet
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -78,7 +79,14 @@ abstract class WidgetReceiver : GlanceAppWidgetReceiver() {
 
 class ToggleWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = ToggleWidget() }
 class DevicesWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = DevicesWidget() }
-class NasWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = NasWidget() }
+class NasWidgetReceiver : WidgetReceiver() {
+    override val glanceAppWidget = NasWidget()
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        LiveService.sync(context)
+    }
+}
 class DeviceWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = DeviceWidget() }
 
 private class Look(
@@ -303,7 +311,7 @@ private fun DevicesContent(on: Boolean, devices: List<Device>, ready: Boolean, l
     }
 }
 
-/** Letzte Messung des NAS. Android erneuert sie etwa alle 15 Minuten, der Pfeil sofort. */
+/** Letzte Messung des NAS. [LiveService] erneuert sie alle paar Sekunden, sonst der SyncWorker oder der Pfeil. */
 class NasWidget(private val preview: WidgetConfig? = null) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
@@ -368,6 +376,7 @@ private fun clock(time: Long): String =
 class RefreshNasAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val app = context.app
+        LiveService.sync(app)
         if (app.nas.poll() == null) app.nas.state.value.error?.let { text ->
             withContext(Dispatchers.Main) { Toast.makeText(app, text, Toast.LENGTH_SHORT).show() }
         }

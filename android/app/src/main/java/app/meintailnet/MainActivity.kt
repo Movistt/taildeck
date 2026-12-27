@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity(), Actions {
                 while (true) {
                     app.vpn.value = Vpn.read(this@MainActivity)
                     if (app.repo.hasToken.value) load(quiet = true)
+                    LiveService.sync(this@MainActivity)
                     app.updater.check()
                     delay(30_000)
                 }
@@ -205,6 +206,12 @@ class MainActivity : ComponentActivity(), Actions {
     override fun warnNas(on: Boolean, limit: Int) {
         app.nas.setWarn(on, limit)
         if (on) allowNotifications()
+    }
+
+    override fun liveNas(on: Boolean) {
+        app.nas.setLive(on)
+        if (on) allowNotifications()
+        LiveService.sync(this)
     }
 
     override fun forgetNas() {

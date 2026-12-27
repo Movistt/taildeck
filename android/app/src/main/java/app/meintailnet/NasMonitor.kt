@@ -15,12 +15,16 @@ data class NasState(
     /** Die Anmeldung wurde abgelehnt, erst eine neue hilft. */
     val blocked: Boolean = false,
     val warn: Boolean = true, val limit: Int = 90,
+    /** Widget alle paar Sekunden erneuern, siehe [LiveService]. */
+    val live: Boolean = true,
     // Anmeldung läuft:
     val busy: Boolean = false, val otp: Boolean = false, val problem: String? = null,
 )
 
 /** Hält die Verbindung zum NAS. Jede Anfrage geht über das Netz von Tailscale, ohne Verbindung geht nichts hinaus. */
 class NasMonitor(private val ctx: Context, private val store: Store) {
+    /** Einmal entschlüsselt, denn abgefragt wird alle paar Sekunden. */
+    private var login: NasLogin? = store.nas
     val state = MutableStateFlow(start())
     private val lock = Mutex()
     private var client: NasClient? = null
@@ -29,8 +33,8 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
     var route: ((URL) -> URLConnection)? = null
     var hostOf: (Device) -> String? = { it.ipv4 }
 
-    private fun start() = store.nas.let {
-        NasState(it != null, it?.key, it?.name.orEmpty(), if (it != null) store.nasStatus else null, warn = store.nasWarn, limit = store.nasLimit)
+    private fun start() = login.let {
+        NasState(it != null, it?.key, it?.name.orEmpty(), if (it != null) store.nasStatus else null, warn = store.nasWarn, limit = store.nasLimit, live = store.nasLive)
     }
 
     private fun tunnel(): ((URL) -> URLConnection)? =
@@ -50,7 +54,7 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
             c.signIn(otp)
             val s = c.read()
             client = c
-            store.nas = c.login; store.nasStatus = s
+            store.nas = c.login; login = c.login; store.nasStatus = s
             store.nasRan = s.running(); store.nasNotified = emptySet()
             state.value = start().copy(history = listOf(s.sample()))
             true
@@ -65,7 +69,7 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
 
     /** Liest neue Werte. Gibt null zurück, wenn das gerade nicht geht. */
     suspend fun poll(): NasStatus? = lock.withLock {
-        val login = store.nas ?: return@withLock null
+        val login = login ?: return@withLock null
         if (state.value.blocked) return@withLock null
         if (tunnel() == null) {
             state.value = state.value.copy(error = "Schalte Tailscale ein, um aktuelle Werte zu sehen"); return@withLock null
@@ -73,7 +77,7 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
         val c = client ?: NasClient(login, viaTunnel).also { client = it }
         try {
             val s = c.read()
-            if (c.login != login) store.nas = c.login
+            if (c.login != login) { store.nas = c.login; this.login = c.login }
             store.nasStatus = s
             val old = state.value.history.filter { s.time - it.time < HISTORY_MS }
             state.value = state.value.copy(status = s, history = old + s.sample(), error = null)
@@ -91,8 +95,16 @@ class NasMonitor(private val ctx: Context, private val store: Store) {
         state.value = state.value.copy(warn = on, limit = limit)
     }
 
+    /** Nur für Tests, dort gibt es keinen Schlüsselspeicher. */
+    internal fun use(l: NasLogin) { client = null; login = l; state.value = start() }
+
+    fun setLive(on: Boolean) {
+        store.nasLive = on
+        state.value = state.value.copy(live = on)
+    }
+
     fun forget() {
-        client = null
+        client = null; login = null
         store.nas = null; store.nasStatus = null; store.nasRan = emptySet(); store.nasNotified = emptySet()
         state.value = start()
     }

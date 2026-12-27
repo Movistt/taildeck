@@ -50,6 +50,7 @@ class App : Application() {
                 NotificationChannel("offline", "Gerät offline", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel("nas", "NAS", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel("live", "Live-Widget", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
                 NotificationChannel("key", "Zugangsschlüssel", NotificationManager.IMPORTANCE_DEFAULT),
             )
         )
@@ -104,6 +105,7 @@ class App : Application() {
         DevicesWidget().updateAll(this)
         DeviceWidget().updateAll(this)
         NasWidget().updateAll(this)
+        LiveService.sync(this)
     }
 }
 

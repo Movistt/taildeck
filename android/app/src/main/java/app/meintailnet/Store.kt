@@ -42,6 +42,10 @@ class Store(context: Context) {
         get() = p.getBoolean("nasWarn", true)
         set(v) = p.edit { putBoolean("nasWarn", v) }
 
+    var nasLive: Boolean
+        get() = p.getBoolean("nasLive", true)
+        set(v) = p.edit { putBoolean("nasLive", v) }
+
     var nasLimit: Int
         get() = p.getInt("nasLimit", 90)
         set(v) = p.edit { putInt("nasLimit", v) }

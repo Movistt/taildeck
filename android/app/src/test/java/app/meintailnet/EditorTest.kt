@@ -163,4 +163,37 @@ class NasMonitorTest {
         app.nas.setWarn(false, 80)
         assertEquals(0, app.nas.newProblems(s.copy(cpu = 99)).size); assertEquals(80, Store(app).nasLimit)
     }
+
+    @Test fun liveWidget() {
+        val dsm = FakeDsm(); dsm.server.start()
+        fun idle(ms: Long) = repeat(20) { Thread.sleep(25); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms / 20)) }
+        app.nas.route = { it.openConnection(java.net.Proxy.NO_PROXY) }
+        val login = NasLogin("n1", "nas", "http://${dsm.server.hostName}:${dsm.server.port}", "admin", "geh&eim ", "g1")
+        app.nas.use(login)
+        assertFalse("ohne Widget kein Dienst", LiveService.wanted(app))
+        shadowOf(AppWidgetManager.getInstance(app)).createWidget(NasWidgetReceiver::class.java, android.R.layout.simple_list_item_1)
+        assertTrue(LiveService.wanted(app))
+        LiveService.sync(app)
+        assertEquals(LiveService::class.java.name, shadowOf(app).nextStartedService.component!!.className)
+
+        val c = Robolectric.buildService(LiveService::class.java).create()
+        idle(1_000)
+        assertEquals(9, app.nas.state.value.status?.cpu)
+        val texts = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications.map { it.extras.getCharSequence("android.text").toString() }
+        assertEquals(listOf("CPU 9%   RAM 24%   40 °C"), texts)
+        // use() leert den Verlauf, sonst gälte die Messung in der Testzeit noch als frisch.
+        val before = dsm.paths.size
+        app.nas.use(login); idle(12_000)
+        assertTrue("misst weiter", dsm.paths.size > before)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF)); idle(12_000)
+        app.nas.use(login)
+        val off = dsm.paths.size
+        idle(60_000)
+        assertEquals("Bildschirm aus: keine Abfragen", off, dsm.paths.size)
+        app.nas.setLive(false)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON)); idle(12_000)
+        assertTrue(shadowOf(c.get()).isStoppedBySelf)
+        c.destroy(); assertFalse(LiveService.running)
+        dsm.server.shutdown()
+    }
 }

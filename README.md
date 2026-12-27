@@ -17,12 +17,12 @@ Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen
 
 TailDeck zeigt CPU, RAM, Netzwerk, Temperatur, Speicher und Container eines Synology-NAS und meldet Probleme. Auf dem NAS muss dafür nichts installiert werden.
 Nötig ist ein DSM-Konto aus der Gruppe «administrators», denn nur diese dürfen die Auslastung sehen. Das Passwort bleibt verschlüsselt auf dem Gerät, und TailDeck spricht mit dem NAS nur durch den Tailscale-Tunnel.
-Am Handy werden Widget und Meldungen etwa alle 15 Minuten aktualisiert, solange Tailscale verbunden ist.
+Das Widget am Handy erneuert sich alle 5 Sekunden, solange der Bildschirm an ist und Tailscale verbunden. Auf Probleme prüft das Handy etwa alle 15 Minuten.
 
 ## Neue Version veröffentlichen
 
 1. Nummer in `VERSION` erhöhen und auf `main` pushen
-2. Unter **Releases** einen neuen Release mit demselben Tag veröffentlichen, zum Beispiel `v1.4.0`
+2. Unter **Releases** einen neuen Release mit demselben Tag veröffentlichen, zum Beispiel `v1.5.0`
 
 GitHub testet und baut dann beide Apps und hängt sie an den Release. Nötig sind die Secrets `ANDROID_KEYSTORE` (Datei `release.jks` als Base64) und `ANDROID_KEYSTORE_PASSWORD`. Ohne denselben Schlüssel lehnt Android Updates ab.
 

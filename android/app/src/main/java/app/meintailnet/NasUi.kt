@@ -164,17 +164,21 @@ private fun ContainerRow(x: NasContainer) = Row(Modifier.fillMaxWidth().heightIn
 }
 
 @Composable
+private fun SwitchLine(title: String, text: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Text(title)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(on, null)
+}
+
+@Composable
 private fun Settings(n: NasState, a: Actions, onLogin: () -> Unit, onForget: () -> Unit) = Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp)) {
     val c = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().toggleable(n.warn, role = Role.Switch) { a.warnNas(it, n.limit) }.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("Bei Problemen melden")
-            Text("Hohe Last, voller Speicher, Überhitzung und gestoppte Container. Geprüft wird etwa alle 15 Minuten, wenn Tailscale an ist.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-        }
-        Switch(n.warn, null)
-    }
+    SwitchLine("Live-Widget", "Erneuert das NAS-Widget alle 5 Sekunden, solange der Bildschirm an ist. Android zeigt dafür eine dauernde Benachrichtigung.", n.live, a::liveNas)
+    SwitchLine("Bei Problemen melden", "Hohe Last, voller Speicher, Überhitzung und gestoppte Container. Geprüft wird etwa alle 15 Minuten, wenn Tailscale an ist.", n.warn) { a.warnNas(it, n.limit) }
     if (n.warn) {
         Text("CPU, RAM und Speicher ab", Modifier.padding(top = 12.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {

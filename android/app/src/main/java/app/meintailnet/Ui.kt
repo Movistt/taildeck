@@ -132,6 +132,7 @@ interface Actions {
     fun connectNas(device: Device, port: Int, user: String, password: String, otp: String) {}
     fun closeNasLogin() {}
     fun warnNas(on: Boolean, limit: Int) {}
+    fun liveNas(on: Boolean) {}
     fun forgetNas() {}
     fun rename(device: Device, name: String) {}
     fun authorize(device: Device) {}

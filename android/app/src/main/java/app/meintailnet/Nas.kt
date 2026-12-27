@@ -117,13 +117,20 @@ class NasClient(var login: NasLogin, private val open: (URL) -> URLConnection) {
     private suspend fun optional(api: String, method: String, params: Map<String, String> = emptyMap()) =
         try { get(api, method, params) } catch (e: NasException) { if (e.auth) throw e else null }
 
+    private var storage: JsonObject? = null
+    private var storageAt = 0L
+
     suspend fun read(): NasStatus {
         val load = try { get(LOAD, "get") } catch (e: NasException) {
             if (e.code == 105) throw NasException("Dieses Konto darf die Auslastung nicht sehen. Nimm eines aus der Gruppe «administrators».", 105, auth = true)
             throw e
         }
+        // Die Belegung ändert sich langsam und ist für das NAS die aufwendigste Abfrage.
+        if (System.currentTimeMillis() - storageAt > 60_000) {
+            storage = optional(STORAGE, "load_info"); storageAt = System.currentTimeMillis()
+        }
         return nasStatus(
-            load, optional(INFO, "getinfo"), optional(STORAGE, "load_info"),
+            load, optional(INFO, "getinfo"), storage,
             optional(DOCKER, "list", mapOf("limit" to "-1", "offset" to "0", "type" to "all")), optional(DOCKER_USE, "get"),
         )
     }
