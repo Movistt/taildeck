@@ -64,6 +64,19 @@ class ScreenTest {
 
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun small() { show { AppScreen(state, object : Actions {}) }; shot("schmal") }
 
+    @Test fun searchUpdates() {
+        var asked = 0; var got: Update? = null
+        val a = object : Actions { override fun checkUpdate() { asked++ }; override fun update(update: Update) { got = update } }
+        show { AppScreen(state.copy(version = "1.3.0", updateNote = "TailDeck 1.4.0 ist da", update = Update("1.4.0", "x")), a) }
+        rule.onNodeWithText("Einstellungen").performClick()
+        rule.onNodeWithText("Nach Updates suchen").performClick()
+        rule.onNodeWithText("1.4.0 installieren").performClick()
+        rule.onNode(isDialog()).captureRoboImage("build/shots/update.png")
+        assertEquals(1, asked); assertEquals("1.4.0", got?.version)
+    }
+
+    @Test fun connecting() { show { Connecting("NAS", false, {}, {}) }; shot("verbinde") }
+
     @Test fun settings() {
         var chosen: Int? = null
         show { AppScreen(state, object : Actions { override fun night(mode: Int) { chosen = mode } }) }

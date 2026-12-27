@@ -18,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -31,6 +32,7 @@ class App : Application() {
     val pending = MutableStateFlow<Boolean?>(null)
 
     lateinit var night: MutableStateFlow<Int>
+    lateinit var widgets: MutableStateFlow<Map<Int, WidgetConfig>>
 
     override fun onCreate() {
         super.onCreate()
@@ -38,6 +40,7 @@ class App : Application() {
         repo = Repo(store)
         updater = Updater(this)
         night = MutableStateFlow(store.night)
+        widgets = MutableStateFlow(store.widgets)
         NightMode.apply(this, store.night)
         vpn.value = Vpn.read(this)
         getSystemService(NotificationManager::class.java).createNotificationChannels(
@@ -72,9 +75,30 @@ class App : Application() {
         scope.launch { updateWidgets() }
     }
 
+    fun setWidget(id: Int, config: WidgetConfig) = saveWidgets(store.widgets + (id to config))
+
+    fun removeWidgets(ids: Set<Int>) = saveWidgets(store.widgets - ids)
+
+    private fun saveWidgets(all: Map<Int, WidgetConfig>) {
+        store.widgets = all
+        widgets.value = all
+        scope.launch {
+            withContext(Dispatchers.IO) { WidgetImages.prune(this@App, all.values.mapNotNull { it.image }.toSet()) }
+            updateWidgets()
+        }
+    }
+
+    fun logout() {
+        repo.logout()
+        widgets.value = store.widgets
+        WidgetImages.prune(this, emptySet(), 0)
+        scope.launch { updateWidgets() }
+    }
+
     suspend fun updateWidgets() {
         ToggleWidget().updateAll(this)
         DevicesWidget().updateAll(this)
+        DeviceWidget().updateAll(this)
     }
 }
 

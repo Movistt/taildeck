@@ -40,6 +40,7 @@ const { server } = require('./fakes')
     await w.getByLabel('Schlüssel', { exact: true }).fill('tskey-api-kTEST-geheim'); await w.getByRole('button', { name: 'Speichern' }).click()
     await w.getByText('Der Zugangsschlüssel läuft in 5 Tagen ab.').waitFor()
     assert.ok(!fs.readFileSync(path.join(dir, 'data', 'taildeck.json'), 'utf8').includes('geheim'))
+    await w.getByText('Nach Updates suchen').click(); await w.getByText('Updates gibt es nur in der installierten App').waitFor()
     await shot('einstellungen')
 
     // Einladen als Admin, Link kopieren

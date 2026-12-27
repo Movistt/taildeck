@@ -67,10 +67,16 @@ class Store(context: Context) {
         get() = p.getInt("night", NightMode.DARK)
         set(v) = p.edit { putInt("night", v) }
 
-    /** Löscht Schlüssel und Daten, die gewählte Darstellung bleibt. */
+    var widgets: Map<Int, WidgetConfig>
+        get() = read("widgets", emptyMap())
+        set(v) = write("widgets", v)
+
+    /** Löscht Schlüssel und Daten, Darstellung und Widget-Designs bleiben. */
     fun clear() {
         val mode = night
+        val designs = widgets.mapValues { it.value.copy(device = null, label = "", image = null, tap = null) }
         p.edit { clear(); putInt("night", mode) }
+        widgets = designs
     }
 
     private inline fun <reified T> read(key: String, default: T): T =

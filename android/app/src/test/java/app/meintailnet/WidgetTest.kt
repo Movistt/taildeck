@@ -13,6 +13,7 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.compose
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,4 +73,44 @@ class WidgetTest {
         val t = texts(render(DevicesWidget(), "widget_geraete", 330, 190))
         assertTrue(t.toString(), "1" in t && "100.101.10.1" in t)
     }
+
+    private val list = listOf(
+        Device(nodeId = "n1", name = "nas.x", os = "linux", addresses = listOf("100.101.10.1"), connectedToControl = true),
+        Device(nodeId = "n2", name = "laptop.x", os = "windows", addresses = listOf("100.127.210.113"), connectedToControl = false),
+    )
+
+    @Test fun designs() {
+        app.repo.hasToken.value = true; app.repo.devices.value = list
+        for (p in Preset.entries) {
+            val c = p.on(WidgetConfig(device = "n1", label = "Mein NAS", listOnly = true))
+            assertTrue(p.matches(c))
+            assertTrue("Mein NAS" in texts(render(DeviceWidget(c), "design_${p.name}_geraet", 92, 108)))
+            assertTrue("100.127.210.113" in texts(render(DevicesWidget(c), "design_${p.name}_liste", 330, 130)))
+            render(ToggleWidget(c), "design_${p.name}_schalter", 160, 72)
+        }
+        // Ohne Fläche bleibt der Hintergrund ganz frei, durchsichtig heisst halb deckend.
+        fun corner(name: String) = android.graphics.BitmapFactory.decodeFile("build/shots/$name.png").let { android.graphics.Color.alpha(it.getPixel(it.width / 2, 6)) }
+        assertEquals(0, corner("design_BARE_schalter")); assertEquals(255, corner("design_BLACK_schalter"))
+        assertEquals(102, corner("design_CLEAR_schalter"))
+    }
+
+    @Test fun ownImage() {
+        app.repo.devices.value = list
+        val src = File(app.cacheDir, "bild.png")
+        val big = Bitmap.createBitmap(1200, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF22AA66.toInt()) }
+        src.outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val name = runBlocking { WidgetImages.add(app, android.net.Uri.fromFile(src)) }
+        val saved = WidgetImages.load(app, name)!!
+        assertEquals(384, saved.width); assertEquals(192, saved.height)
+        render(DeviceWidget(WidgetConfig(device = "n1", image = name)), "geraet_bild", 92, 108)
+        val shot = android.graphics.BitmapFactory.decodeFile("build/shots/geraet_bild.png")
+        assertEquals(0xFF22AA66.toInt(), shot.getPixel(shot.width / 2, shot.height / 3))
+        app.setWidget(7, WidgetConfig(device = "n1", image = name))
+        assertEquals("n1", Store(app).widgets[7]?.device)
+        WidgetImages.prune(app, setOf(name), 0); assertTrue(WidgetImages.load(app, name) != null)
+        app.logout()
+        assertEquals(null, app.widgets.value[7]?.device); assertEquals(null, WidgetImages.load(app, name))
+    }
+
+    @Test fun unset() { assertTrue("Gerät wählen" in texts(render(DeviceWidget(), "geraet_leer", 92, 108))) }
 }

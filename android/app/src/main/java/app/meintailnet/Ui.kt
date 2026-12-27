@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +107,9 @@ data class UiState(
     val night: Int = NightMode.DARK,
     val update: Update? = null,
     val progress: Float? = null,
+    val version: String = "",
+    /** Ergebnis der letzten Suche nach Updates von Hand. */
+    val updateNote: String? = null,
 )
 
 interface Actions {
@@ -120,7 +124,9 @@ interface Actions {
     fun watch(device: Device, on: Boolean) {}
     fun exitNode(name: String?, allowLan: Boolean) {}
     fun night(mode: Int) {}
+    fun addWidget(kind: WidgetKind, device: Device? = null) {}
     fun update(update: Update) {}
+    fun checkUpdate() {}
     fun rename(device: Device, name: String) {}
     fun authorize(device: Device) {}
     fun remove(device: Device) {}
@@ -136,11 +142,15 @@ interface Actions {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppScreen(s: UiState, a: Actions, snackbar: SnackbarHostState = remember { SnackbarHostState() }, startTab: Int = 0) {
+fun AppScreen(
+    s: UiState, a: Actions, snackbar: SnackbarHostState = remember { SnackbarHostState() }, startTab: Int = 0,
+    show: String? = null, onShown: () -> Unit = {},
+) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var exitDialog by rememberSaveable { mutableStateOf(false) }
     var invite by rememberSaveable { mutableStateOf(false) }
     var openDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(show) { if (show != null) { openDevice = show; onShown() } }
     val c = MaterialTheme.colorScheme
     // Ein warmer Schein oben rechts zeigt, dass die Verbindung steht.
     val glow by animateFloatAsState(if (s.ready && s.vpn.on) 0.28f else 0f, tween(600), label = "glow")
@@ -404,6 +414,7 @@ fun ColumnScope.DeviceDetails(d: Device, s: UiState, a: Actions, onClose: () -> 
             }
         }
         ActionLine("Dienst hinzufügen") { dialog = "link" }
+        ActionLine("Auf den Startbildschirm") { a.addWidget(WidgetKind.DEVICE, d); onClose() }
 
         Row(
             Modifier.fillMaxWidth().toggleable(d.key in s.watched, role = Role.Switch) { a.watch(d, it) }.heightIn(min = 56.dp),
@@ -493,7 +504,7 @@ private fun RenameDialog(d: Device, onClose: () -> Unit, onSave: (String) -> Uni
 }
 
 @Composable
-private fun Choice(selected: Boolean, title: String, text: String? = null, onClick: () -> Unit) = Row(
+internal fun Choice(selected: Boolean, title: String, text: String? = null, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -687,6 +698,17 @@ private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
                 } else {
                     ActionLine("Neuen Schlüssel eingeben") { edit = true }
                 }
+                ActionLine("Nach Updates suchen", onClick = a::checkUpdate)
+                Text(
+                    s.updateNote ?: "Installiert ist Version ${s.version}",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (s.update != null) {
+                    if (s.progress == null) Button({ a.update(s.update) }) { Text("${s.update.version} installieren") }
+                    else Text("Wird geladen, ${(s.progress * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
+                }
+                ActionLine("Ein/Aus-Widget hinzufügen") { onClose(); a.addWidget(WidgetKind.TOGGLE) }
+                ActionLine("Geräteliste als Widget hinzufügen") { onClose(); a.addWidget(WidgetKind.LIST) }
                 ActionLine("Schlüssel und Daten löschen", danger = true) { onClose(); a.logout() }
             }
         },

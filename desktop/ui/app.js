@@ -250,7 +250,9 @@ function settings() {
       h('div', { class: 'card pad' },
         h('div', { class: 'setting' }, h('span', { class: 'grow' }, 'Darstellung'), h('div', { class: 'seg' }, [['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'Automatisch']].map(([k, t]) => h('button', { 'data-k': 't' + k, 'aria-pressed': String(S.theme === k), onclick: () => act('theme', { theme: k }) }, t)))),
         sw('tray', 'Beim Schliessen im Infobereich weiterlaufen', S.tray, () => act('tray', { on: !S.tray })),
-        S.platform !== 'linux' ? sw('auto', 'Mit dem PC starten', S.autostart, () => act('autostart', { on: !S.autostart })) : null)),
+        S.platform !== 'linux' ? sw('auto', 'Mit dem PC starten', S.autostart, () => act('autostart', { on: !S.autostart })) : null,
+        h('div', { class: 'setting' }, h('span', { class: 'grow' }, 'Updates', h('div', { class: 'dim' }, `Installiert ist Version ${S.version}`)),
+          h('button', { class: 'btn', 'data-k': 'updates', onclick: async () => { const r = await act('checkUpdate'); if (r) toast(r.value) } }, 'Nach Updates suchen')))),
   ]
 }
 

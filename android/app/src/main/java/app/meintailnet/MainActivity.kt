@@ -32,9 +32,20 @@ class MainActivity : ComponentActivity(), Actions {
         if (!ok) say("Ohne Erlaubnis kann die App keine Meldungen zeigen")
     }
 
+    private val updateNote = mutableStateOf<String?>(null)
+
+    /** Vom Gerät-Widget gewünschtes Gerät. */
+    private val show = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        show.value = intent.getStringExtra(EXTRA_DEVICE)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) show.value = intent.getStringExtra(EXTRA_DEVICE)
         setContent {
             val vpn by app.vpn.collectAsState()
             val pending by app.pending.collectAsState()
@@ -54,8 +65,9 @@ class MainActivity : ComponentActivity(), Actions {
                     UiState(
                         ready, vpn, pending, sortDevices(devices), users, invites, links, watched, expires, sync,
                         app.store.lastExitNode, busy.value, error.value, newInvite.value, night, update, progress,
+                        BuildConfig.VERSION_NAME, updateNote.value,
                     ),
-                    this, snackbar,
+                    this, snackbar, show = show.value, onShown = { show.value = null },
                 )
             }
         }
@@ -135,9 +147,8 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun logout() = confirm("Schlüssel entfernen") {
         SyncWorker.cancel(this)
-        app.repo.logout()
+        app.logout()
         error.value = null
-        lifecycleScope.launch { app.updateWidgets() }
     }
 
     override fun copy(label: String, text: String) = copyText(this, label, text)
@@ -169,6 +180,13 @@ class MainActivity : ComponentActivity(), Actions {
             }
         }
     }
+
+    override fun checkUpdate() {
+        updateNote.value = "Suche…"
+        lifecycleScope.launch { updateNote.value = app.updater.checkNow() }
+    }
+
+    override fun addWidget(kind: WidgetKind, device: Device?) = startActivity(WidgetConfigActivity.add(this, kind, device?.key))
 
     override fun night(mode: Int) = app.setNight(mode)
 

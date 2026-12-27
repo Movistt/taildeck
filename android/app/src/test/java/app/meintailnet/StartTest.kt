@@ -40,19 +40,7 @@ class ToggleTest {
 
     @Before fun work() = WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
 
-    private fun install(withActivity: Boolean) {
-        val pm = shadowOf(app.packageManager)
-        pm.installPackage(PackageInfo().apply {
-            packageName = Vpn.PKG
-            applicationInfo = ApplicationInfo().apply { packageName = Vpn.PKG }
-        })
-        pm.addActivityIfNotPresent(ComponentName(Vpn.PKG, "${Vpn.PKG}.MainActivity"))
-        if (withActivity) pm.addActivityIfNotPresent(ComponentName(Vpn.PKG, "${Vpn.PKG}.AutomationActivity"))
-        pm.addIntentFilterForActivity(
-            ComponentName(Vpn.PKG, "${Vpn.PKG}.MainActivity"),
-            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
-        )
-    }
+    private fun install(withActivity: Boolean) = installTailscale(app, withActivity)
 
     private fun tap() = Robolectric.buildActivity(ToggleActivity::class.java).create().get()
 
@@ -77,4 +65,19 @@ class ToggleTest {
         val a = tap()
         assertNull(shadowOf(a).nextStartedActivity); assertNull(app.pending.value); assertTrue(a.isFinishing)
     }
+}
+
+/** Stellt die offizielle App nach, neuere Versionen haben eine eigene Activity für Befehle. */
+fun installTailscale(app: Application, withActivity: Boolean) {
+    val pm = shadowOf(app.packageManager)
+    pm.installPackage(PackageInfo().apply {
+        packageName = Vpn.PKG
+        applicationInfo = ApplicationInfo().apply { packageName = Vpn.PKG }
+    })
+    pm.addActivityIfNotPresent(ComponentName(Vpn.PKG, "${Vpn.PKG}.MainActivity"))
+    if (withActivity) pm.addActivityIfNotPresent(ComponentName(Vpn.PKG, "${Vpn.PKG}.AutomationActivity"))
+    pm.addIntentFilterForActivity(
+        ComponentName(Vpn.PKG, "${Vpn.PKG}.MainActivity"),
+        IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+    )
 }

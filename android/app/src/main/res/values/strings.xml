@@ -3,6 +3,9 @@
     <string name="app_name">TailDeck</string>
     <string name="widget_toggle">Tailscale ein/aus</string>
     <string name="widget_toggle_desc">Verbindet oder trennt Tailscale mit einem Tippen</string>
-    <string name="widget_devices">Geräte</string>
+    <string name="widget_devices">Geräteliste</string>
     <string name="widget_devices_desc">Geräte mit IP und Status, Tippen kopiert die IP</string>
+    <string name="widget_device">Gerät</string>
+    <string name="widget_device_desc">Ein Gerät mit eigenem Bild, Tippen schaltet Tailscale ein und öffnet es</string>
+    <string name="widget_edit">Widget gestalten</string>
 </resources>

@@ -1,0 +1,141 @@
+package app.meintailnet
+
+import android.appwidget.AppWidgetManager
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkAddress
+import android.net.LinkProperties
+import android.net.NetworkCapabilities
+import android.os.Looper
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.work.Configuration
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.time.Duration
+import kotlinx.serialization.encodeToString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
+
+private val NAS = Device(nodeId = "n1", name = "nas.x", os = "linux", addresses = listOf("100.101.10.1"), connectedToControl = true)
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-420dpi")
+class EditorTest {
+    @get:Rule val rule = createComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication() as App
+
+    @Test fun device() {
+        app.repo.devices.value = listOf(NAS)
+        var saved: WidgetConfig? = null
+        val links = mapOf("n1" to listOf(Link("NAS-Oberfläche", "http://100.101.10.1:5000")))
+        rule.setContent {
+            AppTheme(true) { WidgetEditor(WidgetKind.DEVICE, WidgetConfig(), listOf(NAS), links, true, null, {}) { saved = it } }
+        }
+        rule.onNodeWithText("Auf den Startbildschirm").assertIsNotEnabled()
+        rule.onNodeWithText("nas").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/editor_geraet.png")
+        rule.onNodeWithText("Nur Tailscale einschalten").performScrollTo().performClick()
+        rule.onNodeWithText("NAS-Oberfläche öffnen").performScrollTo().performClick()
+        rule.onNodeWithText("Durchsichtig").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/editor_design.png")
+        rule.onNodeWithText("Auf den Startbildschirm").performClick()
+        assertEquals(WidgetConfig(Base.BLACK, 40, false, device = "n1", tap = "http://100.101.10.1:5000"), saved)
+    }
+
+    @Test fun list() {
+        app.repo.hasToken.value = true; app.repo.devices.value = listOf(NAS)
+        rule.setContent { AppTheme(true) { WidgetEditor(WidgetKind.LIST, WidgetConfig(), listOf(NAS), emptyMap(), false, null, {}) {} } }
+        rule.onNodeWithText("Nur Liste").performClick()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/editor_liste.png")
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [31, 35])
+class OpenDeviceTest {
+    private val app get() = RuntimeEnvironment.getApplication() as App
+    private val url = "http://127.0.0.1:1/"
+
+    @Before fun prepare() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
+        app.repo.devices.value = listOf(NAS)
+    }
+
+    private fun vpnUp() {
+        val cm = shadowOf(app.getSystemService(ConnectivityManager::class.java))
+        val net = ShadowNetwork.newInstance(77)
+        cm.addNetwork(net, null)
+        cm.setNetworkCapabilities(net, ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_VPN) })
+        val address = LinkAddress::class.java.getConstructor(String::class.java).newInstance("100.101.10.2/32")
+        cm.setLinkProperties(net, LinkProperties().apply { setLinkAddresses(listOf(address)) })
+    }
+
+    private fun open(id: Int) = Robolectric.buildActivity(OpenDeviceActivity::class.java, OpenDeviceActivity.intent(app, id))
+
+    @Test fun connectedOpensAtOnce() {
+        vpnUp(); app.setWidget(5, WidgetConfig(device = "n1", tap = url))
+        val a = open(5).create().get()
+        assertEquals(url, shadowOf(a).nextStartedActivity.dataString); assertTrue(a.isFinishing)
+    }
+
+    @Test fun showsDeviceInApp() {
+        vpnUp(); app.setWidget(5, WidgetConfig(device = "n1"))
+        val i = shadowOf(open(5).create().get()).nextStartedActivity
+        assertEquals("n1", i.getStringExtra(EXTRA_DEVICE)); assertEquals(MainActivity::class.java.name, i.component!!.className)
+    }
+
+    @Test fun turnsVpnOnFirst() {
+        installTailscale(app, true)
+        app.setWidget(5, WidgetConfig(device = "n1", tap = TAP_SHOW))
+        val c = open(5).create(); val a = c.get() // setup() liesse die Uhr schon weiterlaufen
+        assertEquals("com.tailscale.ipn.CONNECT_VPN", shadowOf(a).nextStartedActivity.action)
+        assertFalse(a.isFinishing); assertNull(shadowOf(a).nextStartedActivity)
+        vpnUp(); c.start().resume()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals("n1", shadowOf(a).nextStartedActivity.getStringExtra(EXTRA_DEVICE)); assertTrue(a.isFinishing)
+    }
+
+    @Test fun reportsWhenVpnStaysOff() {
+        installTailscale(app, true)
+        app.setWidget(5, WidgetConfig(device = "n1", tap = url))
+        val a = open(5).setup().get()
+        shadowOf(a).nextStartedActivity
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30))
+        assertNull(shadowOf(a).nextStartedActivity); assertFalse(a.isFinishing)
+    }
+
+    @Test fun unsetOpensEditor() {
+        val i = shadowOf(open(9).create().get()).nextStartedActivity
+        assertEquals(9, i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0)); assertEquals(WidgetConfigActivity::class.java.name, i.component!!.className)
+    }
+
+    @Test fun pinnedWidgetKeepsItsSettings() {
+        val c = WidgetConfig(Base.LIGHT, 55, device = "n1", label = "NAS")
+        PinReceiver().onReceive(app, Intent().putExtra("config", AppJson.encodeToString(c)).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 12))
+        assertEquals(c, app.widgets.value[12])
+        app.removeWidgets(setOf(12)); assertNull(Store(app).widgets[12])
+    }
+}

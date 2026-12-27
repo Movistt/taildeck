@@ -9,6 +9,7 @@ import android.widget.Toast
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -18,6 +19,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class ReleaseAsset(val name: String = "", @SerialName("browser_download_url") val url: String = "")
 
 @Serializable data class Release(@SerialName("tag_name") val tag: String = "", val assets: List<ReleaseAsset> = emptyList())
+
+class HttpException(val code: Int) : IOException("Download nicht möglich ($code)")
 
 data class Update(val version: String, val url: String)
 
@@ -49,15 +52,29 @@ class Updater(private val ctx: Context) {
     private var checked = 0L
 
     suspend fun check(everyHours: Int = 6) {
-        val now = System.currentTimeMillis()
-        if (BuildConfig.REPO.isEmpty() || now - checked < everyHours * 3_600_000L) return
-        runCatching {
-            withContext(Dispatchers.IO) {
+        if (System.currentTimeMillis() - checked >= everyHours * 3_600_000L) checkNow()
+    }
+
+    /** Sucht sofort und sagt, was dabei herauskam. */
+    suspend fun checkNow(): String {
+        if (BuildConfig.REPO.isEmpty()) return "Diese Version kennt keine Update-Quelle"
+        return try {
+            val json = withContext(Dispatchers.IO) {
                 open("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").inputStream.bufferedReader().use { it.readText() }
             }
-        }.onSuccess {
-            checked = now
-            available.value = updateFrom(it, BuildConfig.VERSION_NAME)
+            checked = System.currentTimeMillis()
+            available.value = updateFrom(json, BuildConfig.VERSION_NAME)
+            available.value?.let { "TailDeck ${it.version} ist da" } ?: "Du hast die neueste Version"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            when (e.code) {
+                404 -> "Es ist noch keine Version veröffentlicht"
+                403, 429 -> "GitHub lässt gerade keine Abfrage zu. Versuche es später nochmals."
+                else -> "GitHub antwortet nicht richtig (${e.code})"
+            }
+        } catch (_: Exception) {
+            "Keine Verbindung zu GitHub"
         }
     }
 
@@ -74,7 +91,7 @@ class Updater(private val ctx: Context) {
     private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
         readTimeout = 30_000
-        if (responseCode != 200) throw IOException("Download nicht möglich ($responseCode)")
+        if (responseCode != 200) throw HttpException(responseCode)
     }
 
     private fun download(update: Update) {

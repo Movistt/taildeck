@@ -39,6 +39,29 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- Vom Gerät-Widget gestartet: schaltet Tailscale bei Bedarf ein und öffnet dann das Ziel. -->
+        <activity
+            android:name=".OpenDeviceActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Overlay" />
+
+        <activity
+            android:name=".WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_edit"
+            android:theme="@style/Theme.OnWallpaper"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".PinReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".InstallReceiver"
             android:exported="false" />
@@ -65,6 +88,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_devices" />
+        </receiver>
+
+        <receiver
+            android:name=".DeviceWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_device">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_device" />
         </receiver>
     </application>
 </manifest>

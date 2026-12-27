@@ -159,6 +159,7 @@ const actions = {
   theme({ theme }) { cfg.theme = ['light', 'system'].includes(theme) ? theme : 'dark'; nativeTheme.themeSource = cfg.theme; save() },
   tray({ on }) { cfg.tray = !!on; save() },
   autostart({ on }) { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }) },
+  checkUpdate: () => updates.check(),
   update: () => updates.install(() => { quitting = true }),
 }
 
