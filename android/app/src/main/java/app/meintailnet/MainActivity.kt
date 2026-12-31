@@ -134,7 +134,12 @@ class MainActivity : ComponentActivity(), Actions {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!app.store.lock)
     }
 
-    override suspend fun pollServices() = app.services.check(app.repo.links.value.values.flatten(), Vpn.read(this).on)
+    override suspend fun pollServices() {
+        val w = app.services
+        val before = w.up.value to w.icons.value.keys
+        w.check(app.repo.links.value.values.flatten(), Vpn.read(this).on)
+        if (before != w.up.value to w.icons.value.keys) ServicesWidget().updateAll(this)
+    }
 
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) autoVpn(true) else noLocation() }
     private val askBackground = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) autoVpn(true) else noLocation() }
@@ -238,7 +243,10 @@ class MainActivity : ComponentActivity(), Actions {
             .onFailure { say("Keine App kann diese Adresse öffnen") }
     }
 
-    override fun setLinks(device: Device, links: List<Link>) = app.repo.setLinks(device.key, links)
+    override fun setLinks(device: Device, links: List<Link>) {
+        app.repo.setLinks(device.key, links)
+        lifecycleScope.launch { app.updateWidgets() }
+    }
 
     override fun watch(device: Device, on: Boolean) {
         app.repo.setWatched(device.key, on)

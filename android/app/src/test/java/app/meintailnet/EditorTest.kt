@@ -67,6 +67,20 @@ class EditorTest {
         assertEquals(WidgetConfig(Base.BLACK, 40, false, device = "n1", tap = "http://100.101.10.1:5000"), saved)
     }
 
+    @Test fun services() {
+        val links = mapOf("n1" to listOf(Link("Home Assistant", "http://100.101.10.1:8123"), Link("Pi-hole", "http://100.101.10.1:80")))
+        app.repo.devices.value = listOf(NAS); app.repo.links.value = links
+        var saved: WidgetConfig? = null
+        rule.setContent { AppTheme(true) { WidgetEditor(WidgetKind.SERVICES, WidgetConfig(), listOf(NAS), links, true, null, {}) { saved = it } } }
+        settle(); rule.onRoot().captureRoboImage("build/shots/editor_dienste.png")
+        rule.onNodeWithText("Pi-hole").performClick()
+        rule.onNodeWithText("Home Assistant").performClick()
+        rule.onNodeWithText("Auf den Startbildschirm").assertIsNotEnabled()
+        rule.onNodeWithText("Home Assistant").performClick()
+        rule.onNodeWithText("Auf den Startbildschirm").performClick()
+        assertEquals(WidgetConfig(hidden = setOf("http://100.101.10.1:80")), saved)
+    }
+
     @Test fun list() {
         app.repo.hasToken.value = true; app.repo.devices.value = listOf(NAS)
         rule.setContent { AppTheme(true) { WidgetEditor(WidgetKind.LIST, WidgetConfig(), listOf(NAS), emptyMap(), false, null, {}) {} } }
@@ -74,6 +88,15 @@ class EditorTest {
         settle()
         rule.onRoot().captureRoboImage("build/shots/editor_liste.png")
     }
+}
+
+internal fun vpnUp(app: App) {
+    val cm = shadowOf(app.getSystemService(ConnectivityManager::class.java))
+    val net = ShadowNetwork.newInstance(77)
+    cm.addNetwork(net, null)
+    cm.setNetworkCapabilities(net, ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_VPN) })
+    val address = LinkAddress::class.java.getConstructor(String::class.java).newInstance("100.101.10.2/32")
+    cm.setLinkProperties(net, LinkProperties().apply { setLinkAddresses(listOf(address)) })
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -87,14 +110,7 @@ class OpenDeviceTest {
         app.repo.devices.value = listOf(NAS)
     }
 
-    private fun vpnUp() {
-        val cm = shadowOf(app.getSystemService(ConnectivityManager::class.java))
-        val net = ShadowNetwork.newInstance(77)
-        cm.addNetwork(net, null)
-        cm.setNetworkCapabilities(net, ShadowNetworkCapabilities.newInstance().also { shadowOf(it).addTransportType(NetworkCapabilities.TRANSPORT_VPN) })
-        val address = LinkAddress::class.java.getConstructor(String::class.java).newInstance("100.101.10.2/32")
-        cm.setLinkProperties(net, LinkProperties().apply { setLinkAddresses(listOf(address)) })
-    }
+    private fun vpnUp() = vpnUp(app)
 
     private fun open(id: Int) = Robolectric.buildActivity(OpenDeviceActivity::class.java, OpenDeviceActivity.intent(app, id))
 
@@ -102,6 +118,33 @@ class OpenDeviceTest {
         vpnUp(); app.setWidget(5, WidgetConfig(device = "n1", tap = url))
         val a = open(5).create().get()
         assertEquals(url, shadowOf(a).nextStartedActivity.dataString); assertTrue(a.isFinishing)
+    }
+
+    private fun service() = Robolectric.buildActivity(OpenDeviceActivity::class.java, OpenDeviceActivity.service(app, Link("Fotos", url)))
+
+    @Test fun serviceOpensAtOnce() {
+        vpnUp()
+        val a = service().create().get()
+        assertEquals(url, shadowOf(a).nextStartedActivity.dataString); assertTrue(a.isFinishing)
+    }
+
+    @Test fun serviceTurnsVpnOnFirst() {
+        installTailscale(app, true)
+        val c = service().create(); val a = c.get()
+        assertEquals("com.tailscale.ipn.CONNECT_VPN", shadowOf(a).nextStartedActivity.action)
+        assertFalse(a.isFinishing); assertNull(shadowOf(a).nextStartedActivity)
+    }
+
+    @Test fun iconsComeBackWithoutNetwork() = kotlinx.coroutines.runBlocking {
+        val l = Link("Fotos", "http://x.y")
+        val name = java.security.MessageDigest.getInstance("SHA-256").digest(l.url.toByteArray()).joinToString("") { "%02x".format(it) } + ".png"
+        val dir = java.io.File(app.filesDir, "icons").apply { mkdirs() }
+        java.io.File(dir, name).outputStream().use { android.graphics.Bitmap.createBitmap(600, 300, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        app.services.loadIcons(listOf(l))
+        val b = app.services.icons.value[l.url]!!
+        assertEquals(144, b.width); assertEquals(72, b.height)
+        app.logout()
+        assertTrue(app.services.icons.value.isEmpty()); assertFalse(java.io.File(dir, name).exists())
     }
 
     @Test fun showsDeviceInApp() {

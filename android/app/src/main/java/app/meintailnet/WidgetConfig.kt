@@ -35,6 +35,8 @@ data class WidgetConfig(
     val crop: Boolean = true,
     /** Adresse eines Dienstes, [TAP_SHOW] oder [TAP_VPN]. Ohne Angabe der erste Dienst des Geräts. */
     val tap: String? = null,
+    /** Nur für die Dienste: Adressen, die dieses Widget nicht zeigt. */
+    val hidden: Set<String> = emptySet(),
 ) {
     fun target(links: List<Link>) = tap ?: links.firstOrNull()?.url ?: TAP_SHOW
     fun title(d: Device?) = label.ifBlank { d?.shortName.orEmpty() }

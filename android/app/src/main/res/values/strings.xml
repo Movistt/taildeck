@@ -9,5 +9,7 @@
     <string name="widget_device_desc">Ein Gerät mit eigenem Bild, Tippen schaltet Tailscale ein und öffnet es</string>
     <string name="widget_nas">NAS</string>
     <string name="widget_nas_desc">CPU, RAM, Speicher und Temperatur deines NAS</string>
+    <string name="widget_services">Dienste</string>
+    <string name="widget_services_desc">Deine Dienste mit Symbol, Tippen schaltet Tailscale ein und öffnet sie</string>
     <string name="widget_edit">Widget gestalten</string>
 </resources>

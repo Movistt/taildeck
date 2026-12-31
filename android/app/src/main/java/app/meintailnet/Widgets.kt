@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +88,7 @@ class NasWidgetReceiver : WidgetReceiver() {
         LiveService.sync(context)
     }
 }
+class ServicesWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = ServicesWidget() }
 class DeviceWidgetReceiver : WidgetReceiver() { override val glanceAppWidget = DeviceWidget() }
 
 private class Look(
@@ -367,6 +369,80 @@ private fun NasContent(n: NasState, l: Look) {
                 }
             }
         }
+    }
+}
+
+/** Eigene Dienste wie App-Symbole. Antippen schaltet Tailscale bei Bedarf zuerst ein. */
+class ServicesWidget(private val preview: WidgetConfig? = null) : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val app = context.app
+        app.vpn.value = Vpn.read(app)
+        app.services.loadIcons(app.repo.links.value.values.flatten())
+        provideContent {
+            val devices by app.repo.devices.collectAsState()
+            val links by app.repo.links.collectAsState()
+            val vpn by app.vpn.collectAsState()
+            val up by app.services.up.collectAsState()
+            val icons by app.services.icons.collectAsState()
+            val night by app.night.collectAsState()
+            val cfg = config(app, idOf(context, id), preview)
+            val list = allLinks(sortDevices(devices), links).filter { it.url !in cfg.hidden }
+            ServicesContent(list, if (vpn.on) up else emptyMap(), icons, cfg.showLabel, look(cfg, night))
+        }
+    }
+}
+
+@Composable
+private fun ServicesContent(list: List<Link>, up: Map<String, Boolean>, icons: Map<String, Bitmap>, labels: Boolean, l: Look) {
+    if (list.isEmpty()) {
+        Box(GlanceModifier.fillMaxSize().surface(l).padding(16.dp).clickable(actionStartActivity<MainActivity>()), Alignment.Center) {
+            Text("App öffnen und Dienst hinzufügen", style = TextStyle(color = l.muted, fontSize = 15.sp, fontFamily = Thin))
+        }
+        return
+    }
+    val size = LocalSize.current
+    // Auf niedrigen Widgets haben nur die Symbole Platz.
+    val withLabel = labels && size.height >= 90.dp
+    val cell = if (withLabel) 78.dp else 58.dp
+    val columns = ((size.width - 16.dp) / 72.dp).toInt().coerceIn(1, 8).coerceAtMost(list.size)
+    val rows = list.chunked(columns)
+    Column(GlanceModifier.fillMaxSize().surface(l).padding(horizontal = 8.dp, vertical = 2.dp), Alignment.CenterVertically, Alignment.CenterHorizontally) {
+        if (rows.size <= 8 && cell * rows.size <= size.height - 4.dp) rows.forEach { ServiceRow(it, columns, cell, up, icons, withLabel, l) }
+        else LazyColumn(GlanceModifier.fillMaxSize()) { items(rows) { ServiceRow(it, columns, cell, up, icons, withLabel, l) } }
+    }
+}
+
+@Composable
+private fun ServiceRow(row: List<Link>, columns: Int, cell: Dp, up: Map<String, Boolean>, icons: Map<String, Bitmap>, withLabel: Boolean, l: Look) {
+    val ctx = LocalContext.current
+    Row(GlanceModifier.fillMaxWidth().height(cell)) {
+        row.forEach { link ->
+            val on = up[link.url]
+            val state = when (on) { true -> ", erreichbar"; false -> ", nicht erreichbar"; null -> "" }
+            Column(
+                GlanceModifier.defaultWeight().fillMaxHeight().clickable(actionStartActivity(OpenDeviceActivity.service(ctx, link)))
+                    .semantics { contentDescription = "${link.label}$state, öffnen" },
+                Alignment.CenterVertically, Alignment.CenterHorizontally,
+            ) {
+                Box(GlanceModifier.size(54.dp), Alignment.TopEnd) {
+                    Box(GlanceModifier.size(54.dp), Alignment.Center) {
+                        Box(GlanceModifier.size(46.dp).background(l.line).cornerRadius(14.dp), Alignment.Center) {
+                            val icon = icons[link.url]
+                            if (icon != null) Image(ImageProvider(icon), null, GlanceModifier.size(30.dp))
+                            else Text(link.label.trim().take(1).uppercase(), style = TextStyle(color = l.text, fontSize = 21.sp, fontFamily = Thin))
+                        }
+                    }
+                    if (on != null) Image(
+                        ImageProvider(if (on) R.drawable.ic_dot else R.drawable.ic_ring), null, GlanceModifier.size(14.dp),
+                        colorFilter = ColorFilter.tint(if (on) l.accent else l.off),
+                    )
+                }
+                if (withLabel) Text(link.label, GlanceModifier.padding(horizontal = 2.dp), style = TextStyle(color = if (on == false) l.muted else l.text, fontSize = 12.sp), maxLines = 1)
+            }
+        }
+        repeat(columns - row.size) { Spacer(GlanceModifier.defaultWeight()) }
     }
 }
 

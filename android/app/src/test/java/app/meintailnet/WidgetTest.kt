@@ -121,6 +121,60 @@ class WidgetTest {
 
     @Test fun unset() { assertTrue("Gerät wählen" in texts(render(DeviceWidget(), "geraet_leer", 92, 108))) }
 
+    @Test fun services() {
+        assertTrue("App öffnen und Dienst hinzufügen" in texts(render(ServicesWidget(), "dienste_leer", 330, 180)))
+        val names = listOf("Home Assistant", "Pi-hole", "Fotos", "NAS", "Drucker mit langem Namen", "Jellyfin", "Router")
+        val all = names.map { Link(it, "http://100.101.10.1/$it") }
+        fun icon(c: Long) = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { Canvas(it).drawCircle(48f, 48f, 46f, android.graphics.Paint().apply { color = c.toInt() }) }
+        app.repo.devices.value = list
+        app.repo.links.value = mapOf("n2" to all.drop(4), "n1" to all.take(4))
+        app.services.icons.value = mapOf(all[0].url to icon(0xFF41BDF5), all[1].url to icon(0xFFE0424E), all[5].url to icon(0xFFAA5CC3))
+        app.services.up.value = mapOf(all[0].url to true, all[1].url to true, all[2].url to false)
+        for (p in Preset.entries) assertEquals(names, texts(render(ServicesWidget(p.on(WidgetConfig())), "design_${p.name}_dienste", 330, 180)).filter { it.length > 1 })
+        // Ohne Verbindung ist nicht bekannt, was erreichbar ist.
+        fun said(v: View): List<String> = listOfNotNull(v.contentDescription?.toString()) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { said(v.getChildAt(it)) } else emptyList()
+        assertTrue("Fotos, öffnen" in said(render(ServicesWidget(), "dienste_getrennt", 330, 180)))
+        vpnUp(app)
+        val t = said(render(ServicesWidget(), "dienste_verbunden", 330, 180))
+        assertTrue("$t", "Fotos, nicht erreichbar, öffnen" in t && "Home Assistant, erreichbar, öffnen" in t && "NAS, öffnen" in t)
+        assertTrue(texts(render(ServicesWidget(), "dienste_flach", 330, 66)).none { it.length > 1 })
+        render(ServicesWidget(), "dienste_schmal", 160, 180); render(ServicesWidget(), "dienste_klein", 76, 76)
+        val two = ServicesWidget(WidgetConfig(hidden = all.drop(2).map { it.url }.toSet()))
+        assertEquals(names.take(2), texts(render(two, "dienste_zwei", 330, 100)))
+        val none = ServicesWidget(WidgetConfig(showLabel = false))
+        assertTrue(texts(render(none, "dienste_ohne_namen", 330, 180)).none { it.length > 1 })
+    }
+
+    /** Was ein Eintrag einer Liste beim Antippen auslöst. Android hält das im Zuhörer der Ansicht fest. */
+    private fun fillIn(v: View): android.content.Intent? {
+        fun dig(o: Any?, depth: Int): android.content.Intent? {
+            if (o == null || depth > 4) return null
+            if (o is android.content.Intent) return o
+            if (o is View || o is android.content.Context) return null
+            return o.javaClass.declaredFields.filter { !it.type.isPrimitive && !java.lang.reflect.Modifier.isStatic(it.modifiers) }.firstNotNullOfOrNull { f -> runCatching { f.isAccessible = true; f.get(o) }.getOrNull()?.let { dig(it, depth + 1) } }
+        }
+        val info = View::class.java.getDeclaredField("mListenerInfo").apply { isAccessible = true }.get(v)
+        return dig(info.javaClass.getDeclaredField("mOnClickListener").apply { isAccessible = true }.get(info), 0)
+    }
+
+    /** Tippt im gezeichneten Widget, einmal ohne und einmal mit Liste zum Scrollen. */
+    @Test fun serviceTapOpensTheRightOne() {
+        val all = listOf("Home Assistant", "Pi-hole", "Fotos", "NAS", "Drucker", "Jellyfin").map { Link(it, "http://100.101.10.1/${it.first()}") }
+        app.repo.links.value = mapOf("n1" to all)
+        fun find(v: View, d: String): View? = if (v.contentDescription == d) v else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it), d) } }
+        for ((w, h) in listOf(330 to 180, 160 to 180)) for (l in all.take(4)) {
+            val tile = find(render(ServicesWidget(), "dienste_tippen", w, h), "${l.label}, öffnen")!!
+            // Den letzten Schritt aus einer Liste führt Robolectric nicht aus, darum zählt dort der hinterlegte Aufruf.
+            val i = if (w == 160) fillIn(tile.parent as View) else {
+                while (shadowOf(app).nextStartedActivity != null) Unit
+                (tile.parent as View).performClick()
+                shadowOf(app).nextStartedActivity
+            }
+            assertEquals(OpenDeviceActivity::class.java.name, i?.component?.className)
+            assertEquals(l.url, i?.getStringExtra("url"))
+        }
+    }
+
     @Test fun nas() {
         assertTrue("App öffnen und NAS verbinden" in texts(render(NasWidget(), "nas_leer", 330, 120)))
         app.nas.state.value = NasState(true, "n1", "nas", NasStatus(System.currentTimeMillis(), "DS918+", 40, false, 12, 24, 0, 1, 1, listOf(NasSpace("volume1", 70))))

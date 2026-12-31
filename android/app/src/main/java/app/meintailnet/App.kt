@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.widget.Toast
@@ -110,10 +112,18 @@ class App : Application() {
     fun logout() {
         nas.forget()
         repo.logout()
+        services.clear()
         home.value = null
         widgets.value = store.widgets
         WidgetImages.prune(this, emptySet(), 0)
         scope.launch { updateWidgets() }
+    }
+
+    /** Prüft die Dienste, sofern ein Widget sie zeigt. */
+    suspend fun checkServices() {
+        if (AppWidgetManager.getInstance(this).getAppWidgetIds(ComponentName(this, ServicesWidgetReceiver::class.java)).isEmpty()) return
+        services.check(repo.links.value.values.flatten(), Vpn.read(this).on)
+        ServicesWidget().updateAll(this)
     }
 
     suspend fun updateWidgets() {
@@ -121,6 +131,7 @@ class App : Application() {
         DevicesWidget().updateAll(this)
         DeviceWidget().updateAll(this)
         NasWidget().updateAll(this)
+        ServicesWidget().updateAll(this)
         LiveService.sync(this)
     }
 }

@@ -1,7 +1,7 @@
 {
   "name": "taildeck",
   "productName": "TailDeck",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Desktop-App zum Bedienen eines Tailscale-Netzwerks",
   "author": "TailDeck",
   "private": true,

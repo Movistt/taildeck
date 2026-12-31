@@ -24,11 +24,19 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 fun portOf(uri: Uri): Int? = when {
     uri.port > 0 -> uri.port
     else -> mapOf("http" to 80, "https" to 443, "ssh" to 22, "ftp" to 21, "sftp" to 22, "smb" to 445, "rdp" to 3389, "vnc" to 5900)[uri.scheme?.lowercase()]
+}
+
+/** Alle Dienste in der Reihenfolge der Geräte. */
+fun allLinks(devices: List<Device>, links: Map<String, List<Link>>): List<Link> {
+    val order = devices.map { it.key }
+    return links.entries.sortedBy { order.indexOf(it.key) }.flatMap { it.value }
 }
 
 /** Prüft, ob die eigenen Dienste antworten, und holt einmal ihr Symbol. */
@@ -37,8 +45,20 @@ class ServiceWatch(private val ctx: Context) {
     val up = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val icons = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     private val tried = mutableSetOf<String>()
+    /** App, Widget und Hintergrund prüfen nie gleichzeitig. */
+    private val one = Mutex()
 
-    suspend fun check(links: Collection<Link>, connected: Boolean) = coroutineScope {
+    /** Schon geholte Symbole vom Speicher des Handys, ohne Netz. */
+    suspend fun loadIcons(links: Collection<Link>) = withContext(Dispatchers.IO) {
+        for (l in links) if (l.url !in icons.value) saved(l.url)?.let { bmp -> icons.update { it + (l.url to bmp) } }
+    }
+
+    fun clear() {
+        up.value = emptyMap(); icons.value = emptyMap(); tried.clear()
+        dir().deleteRecursively()
+    }
+
+    suspend fun check(links: Collection<Link>, connected: Boolean) = one.withLock { coroutineScope {
         // Ohne Tailscale gehören die Adressen im Netz jemand anderem.
         if (!connected) { up.value = emptyMap(); return@coroutineScope }
         val urls = links.map { it.url }.distinct()
@@ -48,7 +68,7 @@ class ServiceWatch(private val ctx: Context) {
             val bmp = withContext(Dispatchers.IO) { icon(url) }
             if (bmp != null) icons.update { it + (url to bmp) }
         }
-    }
+    } }
 
     private fun reachable(url: String): Boolean? {
         val uri = url.toUri()
@@ -60,9 +80,16 @@ class ServiceWatch(private val ctx: Context) {
     private fun dir() = File(ctx.filesDir, "icons").apply { mkdirs() }
     private fun name(url: String) = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) } + ".png"
 
+    private fun saved(url: String): Bitmap? = File(dir(), name(url)).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.let(::shrink)
+
+    /** Höchstens 144 Pixel, sonst wird das Widget für Android zu gross. */
+    private fun shrink(b: Bitmap): Bitmap {
+        val k = 144f / maxOf(b.width, b.height)
+        return if (k >= 1) b else b.scale((b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1))
+    }
+
     private fun icon(url: String): Bitmap? {
-        val file = File(dir(), name(url))
-        BitmapFactory.decodeFile(file.path)?.let { return it }
+        saved(url)?.let { return it }
         if (!url.startsWith("http", true)) return null
         val base = URL(url)
         val page = load(base)
@@ -72,9 +99,8 @@ class ServiceWatch(private val ctx: Context) {
             if (u.host != base.host) continue
             val bytes = load(u)?.first ?: continue
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.takeIf { it.width >= 16 } ?: continue
-            val size = minOf(144, maxOf(bmp.width, bmp.height))
-            val small = if (bmp.width == bmp.height) bmp.scale(size, size) else bmp
-            file.outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val small = shrink(bmp)
+            File(dir(), name(url)).outputStream().use { small.compress(Bitmap.CompressFormat.PNG, 100, it) }
             return small
         }
         return null

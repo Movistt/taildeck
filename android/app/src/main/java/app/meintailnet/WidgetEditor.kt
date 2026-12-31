@@ -82,12 +82,14 @@ enum class WidgetKind(val title: String, val receiver: Class<out WidgetReceiver>
     TOGGLE("Ein/Aus", ToggleWidgetReceiver::class.java, DpSize(160.dp, 72.dp)),
     LIST("Geräteliste", DevicesWidgetReceiver::class.java, DpSize(330.dp, 180.dp)),
     NAS("NAS", NasWidgetReceiver::class.java, DpSize(330.dp, 120.dp)),
+    SERVICES("Dienste", ServicesWidgetReceiver::class.java, DpSize(330.dp, 180.dp)),
     DEVICE("Gerät", DeviceWidgetReceiver::class.java, DpSize(92.dp, 108.dp));
 
     fun widget(cfg: WidgetConfig): GlanceAppWidget = when (this) {
         TOGGLE -> ToggleWidget(cfg)
         LIST -> DevicesWidget(cfg)
         NAS -> NasWidget(cfg)
+        SERVICES -> ServicesWidget(cfg)
         DEVICE -> DeviceWidget(cfg)
     }
 }
@@ -178,6 +180,23 @@ private fun WidgetPreview(kind: WidgetKind, cfg: WidgetConfig) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun ServiceOptions(cfg: WidgetConfig, services: List<Link>, set: (WidgetConfig) -> Unit) {
+    if (services.isEmpty()) Text("Noch keine Dienste. Öffne in TailDeck ein Gerät und wähle «Dienst hinzufügen».")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        services.distinctBy { it.url }.forEach { l ->
+            val on = l.url !in cfg.hidden
+            Chip(l.label, on) { set(cfg.copy(hidden = if (on) cfg.hidden + l.url else cfg.hidden - l.url)) }
+        }
+    }
+    Toggle("Namen anzeigen", cfg.showLabel) { set(cfg.copy(showLabel = it)) }
+    Text(
+        "Ist Tailscale aus, wird es beim Antippen zuerst eingeschaltet.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun WidgetEditor(
     kind: WidgetKind, start: WidgetConfig, devices: List<Device>, links: Map<String, List<Link>>,
     isNew: Boolean, error: String?, onClose: () -> Unit, onSave: (WidgetConfig) -> Unit,
@@ -185,6 +204,7 @@ fun WidgetEditor(
     var json by rememberSaveable { mutableStateOf(AppJson.encodeToString(start)) }
     val cfg = AppJson.decodeFromString<WidgetConfig>(json)
     fun set(c: WidgetConfig) { json = AppJson.encodeToString(c) }
+    val services = allLinks(devices, links)
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 236.dp), Alignment.Center) { WidgetPreview(kind, cfg) }
@@ -195,6 +215,7 @@ fun WidgetEditor(
                 ) {
                     Text(kind.title, style = MaterialTheme.typography.headlineSmall)
                     if (kind == WidgetKind.DEVICE) DeviceOptions(cfg, devices, links, ::set)
+                    if (kind == WidgetKind.SERVICES) ServiceOptions(cfg, services, ::set)
                     if (kind == WidgetKind.LIST) Either("Mit Schalter", "Nur Liste", cfg.listOnly) { set(cfg.copy(listOnly = it)) }
 
                     Text("Design", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
@@ -216,7 +237,11 @@ fun WidgetEditor(
                     TextButton(onClose) { Text("Abbrechen") }
                     Button(
                         { onSave(cfg.copy(label = cfg.label.trim())) }, Modifier.weight(1f),
-                        enabled = kind != WidgetKind.DEVICE || cfg.device != null,
+                        enabled = when (kind) {
+                            WidgetKind.DEVICE -> cfg.device != null
+                            WidgetKind.SERVICES -> services.isEmpty() || services.any { it.url !in cfg.hidden }
+                            else -> true
+                        },
                     ) { Text(if (isNew) "Auf den Startbildschirm" else "Speichern") }
                 }
             }

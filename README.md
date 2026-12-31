@@ -15,7 +15,7 @@ Für Personen, Einladungen und das Verwalten von Geräten braucht TailDeck einen
 
 ## Am Handy
 
-- **Dienste:** Adressen, die du bei einem Gerät hinterlegst, erscheinen als Kacheln mit Symbol und Zustand.
+- **Dienste:** Adressen, die du bei einem Gerät hinterlegst, erscheinen als Kacheln mit Symbol und Zustand. Als Widget liegen sie auf dem Startbildschirm. Ist Tailscale aus, schaltet Antippen es zuerst ein.
 - **Unterwegs automatisch einschalten:** Tailscale startet, sobald das Handy das WLAN zuhause verlässt. Android gibt den Namen des WLANs nur mit der Standort-Berechtigung «Immer zulassen» heraus. TailDeck speichert nur diesen Namen auf dem Handy.
 - **App-Sperre:** TailDeck öffnet nur mit Fingerabdruck, Gesicht oder PIN. Widgets und Meldungen bleiben sichtbar.
 

@@ -1,6 +1,7 @@
 package app.meintailnet
 
 import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -47,9 +48,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -64,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,7 +168,14 @@ fun AppScreen(
     var exitDialog by rememberSaveable { mutableStateOf(false) }
     var invite by rememberSaveable { mutableStateOf(false) }
     var openDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(show) { if (show != null && show != SHOW_NAS) { openDevice = show; onShown() } }
+    LaunchedEffect(show) {
+        if (show != null) settings = false
+        if (show != null && show != SHOW_NAS) { openDevice = show; onShown() }
+    }
+    LaunchedEffect(s.ready) { if (!s.ready) settings = false }
+    BackHandler(settings) { settings = false }
+    // Behält Bereich und Stelle der Liste, während die Einstellungen offen sind.
+    val main = rememberSaveableStateHolder()
     val c = MaterialTheme.colorScheme
     // Ein warmer Schein oben rechts zeigt, dass die Verbindung steht.
     val glow by animateFloatAsState(if (s.ready && s.vpn.on) 0.28f else 0f, tween(600), label = "glow")
@@ -185,7 +191,8 @@ fun AppScreen(
         containerColor = Color.Transparent, contentColor = c.onBackground,
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        if (s.ready && settings) Box(Modifier.padding(pad)) { SettingsScreen(s, a) { settings = false } }
+        else main.SaveableStateProvider("main") { Column(Modifier.padding(pad).fillMaxSize()) {
             s.update?.let { UpdateRow(it, s.progress, a) }
             if (!s.ready) {
                 Setup(s, a)
@@ -214,13 +221,12 @@ fun AppScreen(
                     }
                 }
             }
-        }
+        } }
     }
     if (invite) InviteDialog({ invite = false }, a::invite)
 
     s.devices.firstOrNull { it.key == openDevice }?.let { d -> DeviceSheet(d, s, a) { openDevice = null } }
     if (exitDialog) ExitNodeDialog(s, a) { exitDialog = false }
-    if (settings) SettingsDialog(s, a) { settings = false }
     s.newInvite?.let { InviteReady(it, a) }
 }
 
@@ -286,7 +292,7 @@ fun Setup(s: UiState, a: Actions) {
 }
 
 @Composable
-private fun TokenField(value: String, onChange: (String) -> Unit) {
+internal fun TokenField(value: String, onChange: (String) -> Unit) {
     val ctx = LocalContext.current
     val problem = tokenProblem(value)
     Column {
@@ -468,7 +474,7 @@ fun ColumnScope.DeviceDetails(d: Device, s: UiState, a: Actions, onClose: () -> 
     }
 }
 
-private val Day = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault())
+internal val Day = DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault())
 
 @Composable
 internal fun ActionLine(text: String, danger: Boolean = false, onClick: () -> Unit) = Box(
@@ -706,65 +712,3 @@ private fun InviteReady(i: Invite, a: Actions) = AlertDialog(
     confirmButton = { i.inviteUrl?.let { url -> Button({ a.copy("Einladungslink", url); a.inviteSeen() }) { Text("Kopieren") } } },
     dismissButton = { i.inviteUrl?.let { url -> TextButton({ a.share(url); a.inviteSeen() }) { Text("Teilen") } } },
 )
-
-@Composable
-private fun SettingsDialog(s: UiState, a: Actions, onClose: () -> Unit) {
-    var explain by rememberSaveable { mutableStateOf(false) }
-    if (explain) AlertDialog(
-        { explain = false }, title = { Text("Unterwegs automatisch einschalten") },
-        text = {
-            Text(
-                "Verbinde das Handy jetzt mit deinem WLAN zuhause. TailDeck merkt sich dessen Namen.\n\nDen Namen gibt Android nur mit der Standort-Berechtigung «Immer zulassen» heraus. " +
-                    "Deinen Standort liest TailDeck nicht. Solange die Funktion an ist, zeigt Android eine dauernde Benachrichtigung."
-            )
-        },
-        confirmButton = { TextButton({ explain = false; a.autoVpn(true) }) { Text("Weiter") } },
-        dismissButton = { TextButton({ explain = false }) { Text("Abbrechen") } },
-    )
-    var token by remember { mutableStateOf("") }
-    var edit by rememberSaveable { mutableStateOf(false) }
-    val fmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy").withZone(ZoneId.systemDefault()) }
-    AlertDialog(
-        onClose, title = { Text("Einstellungen") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    listOf("Dunkel" to NightMode.DARK, "Hell" to NightMode.LIGHT, "Auto" to NightMode.AUTO).forEachIndexed { i, (label, mode) ->
-                        SegmentedButton(s.night == mode, { a.night(mode) }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(label) }
-                    }
-                }
-                Text(
-                    if (s.expires == 0L) "Ablauf des Schlüssels unbekannt"
-                    else "Schlüssel gültig bis ${fmt.format(Instant.ofEpochMilli(s.expires))}"
-                )
-                if (edit) {
-                    TokenField(token) { token = it }
-                    ActionLine("Schlüsselseite öffnen") { a.open(KEYS_URL) }
-                } else {
-                    ActionLine("Neuen Schlüssel eingeben") { edit = true }
-                }
-                SwitchLine("Neue Geräte melden", "Meldung, sobald ein Gerät oder eine Person dazukommt", s.newWarn, a::warnNew)
-                SwitchLine("App-Sperre", "TailDeck öffnet nur mit Fingerabdruck, Gesicht oder PIN", s.lock, a::lock)
-                SwitchLine(
-                    "Unterwegs automatisch einschalten", if (s.home != null) "Zuhause ist «${s.home}»" else "Schaltet Tailscale ein, sobald du dein WLAN zuhause verlässt", s.home != null,
-                ) { if (it) explain = true else a.autoVpn(false) }
-                ActionLine("Nach Updates suchen", onClick = a::checkUpdate)
-                Text(
-                    s.updateNote ?: "Installiert ist Version ${s.version}",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (s.update != null) {
-                    if (s.progress == null) Button({ a.update(s.update) }) { Text("${s.update.version} installieren") }
-                    else Text("Wird geladen, ${(s.progress * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
-                }
-                ActionLine("Ein/Aus-Widget hinzufügen") { onClose(); a.addWidget(WidgetKind.TOGGLE) }
-                ActionLine("Geräteliste als Widget hinzufügen") { onClose(); a.addWidget(WidgetKind.LIST) }
-                ActionLine("Schlüssel und Daten löschen", danger = true) { onClose(); a.logout() }
-            }
-        },
-        confirmButton = {
-            if (edit) TextButton({ a.login(token); onClose() }, enabled = isToken(token)) { Text("Speichern") }
-        },
-        dismissButton = { TextButton(onClose) { Text("Schliessen") } },
-    )
-}

@@ -53,17 +53,19 @@ class OpenDeviceActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val widget = intent.getIntExtra("widget", 0)
         val cfg = app.widgets.value[widget]
-        if (cfg?.device == null) {
+        // Vom Dienste-Widget kommt die Adresse gleich mit.
+        val url = intent.getStringExtra("url")
+        if (url == null && cfg?.device == null) {
             startActivity(WidgetConfigActivity.edit(this, widget))
             return finish()
         }
-        val target = cfg.target(app.repo.links.value[cfg.device].orEmpty())
-        if (Vpn.read(this).on && app.pending.value != false) return go(cfg.device, target)
+        val target = url ?: cfg!!.target(app.repo.links.value[cfg.device].orEmpty())
+        if (Vpn.read(this).on && app.pending.value != false) return go(cfg?.device, target)
         if (savedInstanceState == null && !app.setVpn(this, true)) {
             Toast.makeText(this, "Die Tailscale-App ist nicht installiert", Toast.LENGTH_LONG).show()
             return finish()
         }
-        val name = cfg.title(app.repo.devices.value.firstOrNull { it.key == cfg.device })
+        val name = intent.getStringExtra("name") ?: cfg!!.title(app.repo.devices.value.firstOrNull { it.key == cfg.device })
         setContent { AppTheme { Connecting(name, failed, ::openTailscale, ::finish) } }
         lifecycleScope.launch {
             val on = withTimeoutOrNull(25_000) { while (!Vpn.read(app).on) delay(300); true }
@@ -71,7 +73,7 @@ class OpenDeviceActivity : ComponentActivity() {
             waitReachable(target)
             // Wer inzwischen etwas anderes geöffnet hat, wird nicht gestört.
             val visible = withTimeoutOrNull(4_000) { lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) } }
-            if (visible == null) finish() else go(cfg.device, target)
+            if (visible == null) finish() else go(cfg?.device, target)
         }
     }
 
@@ -80,7 +82,7 @@ class OpenDeviceActivity : ComponentActivity() {
         finish()
     }
 
-    private fun go(device: String, target: String) {
+    private fun go(device: String?, target: String) {
         when (target) {
             TAP_VPN -> Toast.makeText(this, "Tailscale ist verbunden", Toast.LENGTH_SHORT).show()
             TAP_SHOW -> startActivity(
@@ -95,6 +97,8 @@ class OpenDeviceActivity : ComponentActivity() {
 
     companion object {
         fun intent(ctx: Context, widget: Int): Intent = Intent(ctx, OpenDeviceActivity::class.java).putExtra("widget", widget)
+
+        fun service(ctx: Context, l: Link): Intent = Intent(ctx, OpenDeviceActivity::class.java).putExtra("url", l.url).putExtra("name", l.label)
     }
 }
 

@@ -34,6 +34,11 @@ class SettleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         app.pending.value = null
         app.updateWidgets()
+        if (app.vpn.value.on) {
+            // Gleich nach dem Verbinden ist der Weg zu den Diensten noch nicht offen.
+            delay(5_000)
+            app.checkServices()
+        }
         return Result.success()
     }
 
@@ -77,6 +82,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         } catch (e: java.io.IOException) {
             // Kein Netz: beim nächsten Durchlauf erneut.
         }
+        app.checkServices()
         app.updateWidgets()
         return Result.success()
     }

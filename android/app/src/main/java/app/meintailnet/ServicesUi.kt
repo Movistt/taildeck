@@ -39,8 +39,7 @@ import kotlinx.coroutines.delay
 /** Alle Dienste mit Symbol. Der Punkt zeigt, ob der Dienst antwortet. */
 @Composable
 fun Services(s: UiState, a: Actions) {
-    val order = s.devices.map { it.key }
-    val list = s.links.entries.sortedBy { order.indexOf(it.key) }.flatMap { it.value }
+    val list = allLinks(s.devices, s.links)
     val owner = LocalLifecycleOwner.current
     val actions by rememberUpdatedState(a)
     LaunchedEffect(owner, list, s.vpn.on) {

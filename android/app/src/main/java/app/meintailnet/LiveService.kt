@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CancellationException
@@ -35,6 +36,7 @@ class LiveService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val screen = MutableStateFlow(true)
     private var shown = ""
+    private var servicesAt = 0L
     private val onScreen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) { screen.value = intent.action == Intent.ACTION_SCREEN_ON }
     }
@@ -58,6 +60,7 @@ class LiveService : Service() {
                 screen.first { it }
                 if (!wanted(this@LiveService)) break
                 if (live(this@LiveService)) tick() else show()
+                services()
                 delay(EVERY_MS)
             }
             stopSelf()
@@ -82,6 +85,20 @@ class LiveService : Service() {
             show()
             // Hängt das Zeichnen einmal, geht es mit der nächsten Messung weiter.
             withTimeoutOrNull(EVERY_MS) { NasWidget().updateAll(this@LiveService) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Ein einzelner Fehler soll den Dienst nicht beenden.
+        }
+    }
+
+    /** Das Dienste-Widget fährt mit, einmal pro Minute genügt. */
+    private suspend fun services() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < servicesAt) return
+        servicesAt = now + 60_000
+        try {
+            withTimeoutOrNull(20_000) { app.checkServices() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

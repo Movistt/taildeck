@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -141,7 +142,6 @@ class ScreenTest {
         rule.onNodeWithText("Unterwegs automatisch einschalten").performScrollTo().performClick()
         assertEquals(false, on)
         rule.onNodeWithText("Weiter").performClick(); assertEquals(true, on)
-        rule.onAllNodes(isDialog()).onFirst().captureRoboImage("build/shots/einstellungen_neu.png")
     }
 
     @Test fun nasLight() { show(dark = false) { AppScreen(state.copy(nas = nasState), once, startTab = 2) }; shot("nas_hell") }
@@ -162,9 +162,9 @@ class ScreenTest {
         val a = object : Actions { override fun checkUpdate() { asked++ }; override fun update(update: Update) { got = update } }
         show { AppScreen(state.copy(version = "1.3.0", updateNote = "TailDeck 1.4.0 ist da", update = Update("1.4.0", "x")), a) }
         rule.onNodeWithText("Einstellungen").performClick()
-        rule.onNodeWithText("Nach Updates suchen").performClick()
-        rule.onNodeWithText("1.4.0 installieren").performClick()
-        rule.onNode(isDialog()).captureRoboImage("build/shots/update.png")
+        rule.onNodeWithText("Nach Updates suchen").performScrollTo().performClick()
+        rule.onNodeWithText("1.4.0 installieren").performScrollTo().performClick()
+        shot("update")
         assertEquals(1, asked); assertEquals("1.4.0", got?.version)
     }
 
@@ -174,9 +174,42 @@ class ScreenTest {
         var chosen: Int? = null
         show { AppScreen(state, object : Actions { override fun night(mode: Int) { chosen = mode } }) }
         rule.onNodeWithText("Einstellungen").performClick()
-        rule.onNode(isDialog()).captureRoboImage("build/shots/einstellungen.png")
+        shot("einstellungen")
         rule.onNodeWithText("Hell").performClick()
         assertEquals(NightMode.LIGHT, chosen)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun settingsSmall() {
+        show(dark = false) { AppScreen(state, object : Actions {}) }
+        rule.onNodeWithText("Einstellungen").performClick(); shot("einstellungen_schmal")
+    }
+
+    @Test fun settingsKeepThePlace() {
+        val added = mutableListOf<WidgetKind>(); var used = ""
+        var back: androidx.activity.OnBackPressedDispatcher? = null
+        show { back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher; AppScreen(state, object : Actions {
+            override fun addWidget(kind: WidgetKind, device: Device?) { added += kind }
+            override fun login(token: String) { used = token }
+        }) }
+        rule.onNodeWithText("Personen").performClick()
+        rule.onNodeWithText("Einstellungen").performClick()
+        rule.onNodeWithText("Personen").assertDoesNotExist()
+        rule.onNodeWithText("Neuen Schlüssel eingeben").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false // der Cursor blinkt endlos
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("tskey-api-abc123-def456")
+        rule.mainClock.advanceTimeBy(500); shot("einstellungen_schluessel")
+        rule.onNodeWithText("Speichern").performClick(); rule.mainClock.advanceTimeBy(500); rule.mainClock.autoAdvance = true
+        assertEquals("tskey-api-abc123-def456", used)
+        for (t in listOf("Dienste", "Ein/Aus", "Geräteliste", "Einzelnes Gerät", "NAS")) rule.onNodeWithText(t).performScrollTo().performClick()
+        assertEquals(listOf(WidgetKind.SERVICES, WidgetKind.TOGGLE, WidgetKind.LIST, WidgetKind.DEVICE, WidgetKind.NAS), added)
+        shot("einstellungen_unten")
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Zurück")).performClick()
+        rule.onNodeWithText("Anna").assertExists() // wieder im Bereich Personen
+        rule.onNodeWithText("Einstellungen").performClick()
+        rule.waitForIdle()
+        rule.runOnUiThread { back!!.onBackPressed() } // Zurück-Geste
+        rule.onNodeWithText("Anna").assertExists()
     }
 
     @Test fun pasteToken() {
